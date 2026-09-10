@@ -149,6 +149,7 @@ export default function Generator({ onGuide, user }) {
                   <input
                     id="domainName"
                     name="domainName"
+                    type="text"
                     placeholder="app.company.com, www.company.com"
                     value={form.domains}
                     onChange={(e) => update("domains", e.target.value)}
