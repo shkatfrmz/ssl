@@ -235,6 +235,40 @@ export function renewedEmail(cert) {
   };
 }
 
+export function resetEmail({ origin, token }) {
+  const link = `${origin.replace(/\/$/, "")}/#reset?token=${token}`;
+  return {
+    subject: "SSLgenro: reset your password",
+    text: [
+      "A password reset was requested for your SSLgenro account.",
+      "",
+      "Open this link within one hour:",
+      link,
+      "",
+      "If you did not request this, ignore the message. Your password stays the same.",
+      "",
+      "SSLgenro",
+    ].join("\n"),
+  };
+}
+
+export function adminResetEmail({ origin, token, adminEmail }) {
+  const link = `${origin.replace(/\/$/, "")}/#reset?token=${token}`;
+  return {
+    subject: "SSLgenro: an administrator reset your password",
+    text: [
+      `An administrator (${adminEmail}) started a password reset for your SSLgenro account.`,
+      "",
+      "Set a new password with this link (valid one hour):",
+      link,
+      "",
+      "If this was unexpected, contact your operator.",
+      "",
+      "SSLgenro",
+    ].join("\n"),
+  };
+}
+
 export function pemAttachments(cert) {
   const slug = (cert.domains?.[0] || "certificate").replace(/^\*\./, "").replace(/[^a-z0-9.-]/gi, "-");
   return [

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AuthProvider, useAuth } from "./AuthContext.jsx";
 import Generator from "./pages/Generator.jsx";
 import Guide from "./pages/Guide.jsx";
@@ -6,18 +6,44 @@ import Faq from "./pages/Faq.jsx";
 import Auth from "./pages/Auth.jsx";
 import Vault from "./pages/Vault.jsx";
 import Settings from "./pages/Settings.jsx";
+import Reset from "./pages/Reset.jsx";
+import Admin from "./pages/Admin.jsx";
 
 const PUBLIC_PAGES = {
   guide: "How it works",
   faq: "FAQ",
 };
 
+function resetTokenFromHash() {
+  if (typeof window === "undefined") return "";
+  const raw = window.location.hash || "";
+  const query = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "";
+  return new URLSearchParams(query).get("token") || "";
+}
+
 function Shell() {
   const { user, ready, logout } = useAuth();
   const [page, setPage] = useState("generator");
+  const [resetToken, setResetToken] = useState(resetTokenFromHash);
   const year = useMemo(() => new Date().getFullYear(), []);
 
-  const gated = page === "generator" || page === "vault" || page === "settings";
+  const gated = page === "generator" || page === "vault" || page === "settings" || page === "admin";
+
+  useEffect(() => {
+    function onHash() {
+      setResetToken(resetTokenFromHash());
+    }
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  function clearResetHash() {
+    if (typeof window !== "undefined" && window.location.hash.startsWith("#reset")) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    setResetToken("");
+    setPage("generator");
+  }
 
   return (
     <div className="shell">
@@ -61,6 +87,15 @@ function Shell() {
                 >
                   Vault
                 </button>
+                {user.role === "admin" && (
+                  <button
+                    className={page === "admin" ? "nav-link active" : "nav-link"}
+                    onClick={() => setPage("admin")}
+                    type="button"
+                  >
+                    Accounts
+                  </button>
+                )}
               </>
             )}
             {Object.entries(PUBLIC_PAGES).map(([key, label]) => (
@@ -104,10 +139,14 @@ function Shell() {
             </div>
           </section>
         )}
-        {ready && gated && !user && <Auth />}
-        {ready && page === "generator" && user && <Generator user={user} onGuide={() => setPage("guide")} />}
-        {ready && page === "vault" && user && <Vault onIssue={() => setPage("generator")} />}
-        {ready && page === "settings" && user && <Settings />}
+        {ready && resetToken && (
+          <Reset token={resetToken} onDone={clearResetHash} />
+        )}
+        {ready && !resetToken && gated && !user && <Auth />}
+        {ready && !resetToken && page === "generator" && user && <Generator user={user} onGuide={() => setPage("guide")} />}
+        {ready && !resetToken && page === "vault" && user && <Vault onIssue={() => setPage("generator")} />}
+        {ready && !resetToken && page === "settings" && user && <Settings />}
+        {ready && !resetToken && page === "admin" && user?.role === "admin" && <Admin />}
         {ready && page === "guide" && <Guide onStart={() => setPage("generator")} />}
         {ready && page === "faq" && <Faq onStart={() => setPage("generator")} />}
       </main>
@@ -116,7 +155,7 @@ function Shell() {
         <div className="container footer-inner">
           <div>
             <strong className="footer-brand">SSLgenro</strong>
-            <p>Public ACME issuance for operators who need a trusted certificate without installing Certbot.</p>
+            <p>Public ACME issuance for operators who need a trusted certificate.</p>
           </div>
           <div className="footer-meta">
             <p>Leaf certificates are signed by Let's Encrypt and expire after 90 days.</p>

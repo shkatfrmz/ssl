@@ -1,6 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { mkdir, readFile, writeFile, unlink } from "node:fs/promises";
+import { mkdir, readFile, writeFile, unlink, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 const scryptAsync = promisify(scrypt);
@@ -76,6 +76,24 @@ export async function getSession(token) {
 export async function destroySession(token) {
   if (!token) return;
   await unlink(sessionPath(token)).catch(() => {});
+}
+
+export async function destroySessionsForUser(userId) {
+  let files = [];
+  try {
+    files = await readdir(SESSION_DIR);
+  } catch {
+    return;
+  }
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    try {
+      const session = JSON.parse(await readFile(join(SESSION_DIR, file), "utf8"));
+      if (session.userId === userId) await unlink(join(SESSION_DIR, file)).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 export function setSessionCookie(res, token) {

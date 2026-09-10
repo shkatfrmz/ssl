@@ -19,6 +19,10 @@ const ITEMS = [
     q: "Why did HTTP validation fail?",
     a: "Typical causes: HTTPS redirects that drop the path, a CDN interstitial, apex vs www mismatch, or IPv6 pointing at a different origin.",
   },
+  {
+    q: "What if I forget my password?",
+    a: "On Sign in, use Forgot password. A one-hour reset link is emailed if SMTP is configured. Signed-in users can change the password in Settings. Administrators can set a new password for any account from Accounts.",
+  },
 ];
 
 export default function Faq({ onStart }) {

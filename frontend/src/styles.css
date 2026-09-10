@@ -173,7 +173,7 @@ main {
 }
 
 .hero {
-  padding: 36px 0 64px;
+  padding: 28px 0 40px;
 }
 
 .generator-layout {
@@ -656,15 +656,62 @@ textarea:focus {
   }
 }
 
+.auth-hero {
+  padding-bottom: 24px;
+}
+
 .auth-layout {
   display: grid;
-  grid-template-columns: minmax(280px, 0.9fr) minmax(360px, 1fr);
-  gap: 36px;
-  align-items: start;
+  grid-template-columns: minmax(300px, 1fr) minmax(380px, 0.95fr);
+  gap: 28px 40px;
+  align-items: center;
+}
+
+.auth-panel {
+  width: 100%;
 }
 
 .auth-panel form {
   margin-top: 8px;
+}
+
+.tls-visual {
+  margin: 22px 0 8px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(180px 80px at 20% 20%, rgba(62, 224, 197, 0.16), transparent 70%),
+    radial-gradient(220px 100px at 80% 80%, rgba(106, 168, 255, 0.14), transparent 70%),
+    rgba(12, 26, 46, 0.7);
+  overflow: hidden;
+}
+
+.pitch-list.compact {
+  margin: 16px 0 0;
+}
+
+.landing-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  margin-top: 28px;
+}
+
+.landing-strip article {
+  background: rgba(16, 35, 59, 0.72);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px 18px;
+}
+
+.landing-strip h3 {
+  margin-bottom: 6px;
+}
+
+.landing-strip p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
 }
 
 .nav-user {
@@ -732,8 +779,13 @@ textarea:focus {
   .generator-layout,
   .trust-row,
   .footer-inner,
-  .auth-layout {
+  .auth-layout,
+  .landing-strip {
     grid-template-columns: 1fr;
+  }
+
+  .tls-visual svg {
+    height: 180px;
   }
 
   .nav-user {
@@ -769,4 +821,14 @@ textarea:focus {
 .settings-panel .secondary-btn,
 .settings-panel .ghost {
   margin-right: 10px;
+}
+
+.admin-card {
+  align-items: flex-start;
+}
+
+.admin-reset {
+  display: grid;
+  gap: 10px;
+  min-width: min(320px, 100%);
 }

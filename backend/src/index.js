@@ -6,14 +6,29 @@ import { saveOrder, getOrder, pruneOrders } from "./store.js";
 import {
   createSession,
   destroySession,
+  destroySessionsForUser,
   getSession,
   readSessionToken,
   setSessionCookie,
   clearSessionCookie,
 } from "./auth.js";
-import { createUser, authenticate, getUser, publicUser, updateSettings } from "./users.js";
+import {
+  createUser,
+  authenticate,
+  getUser,
+  getUserByEmail,
+  publicUser,
+  publicAccount,
+  updateSettings,
+  setPassword,
+  changePassword,
+  ensureAdmin,
+  isAdmin,
+  listUsers,
+} from "./users.js";
 import { saveCert, getCert, listCerts, removeCert, publicCert, certFromOrder } from "./certs.js";
-import { sendMail, smtpReady } from "./mailer.js";
+import { sendMail, smtpReady, resetEmail, adminResetEmail } from "./mailer.js";
+import { createResetToken, consumeResetToken, pruneResets } from "./resets.js";
 import { notifyIssued } from "./notify.js";
 import { startMaintenance, renewCertificate } from "./renew.js";
 import { publishChallenges, cleanupChallenges, verifyCloudflare } from "./dns.js";
@@ -24,6 +39,8 @@ const MAX_BODY = 1_000_000;
 
 setInterval(() => pruneOrders().catch(() => {}), 6 * 60 * 60 * 1000);
 pruneOrders().catch(() => {});
+pruneResets().catch(() => {});
+ensureAdmin().catch(() => {});
 
 function json(res, status, body, extraHeaders = {}) {
   const payload = JSON.stringify(body);
@@ -225,6 +242,124 @@ async function handleLogout(req, res) {
   return json(res, 200, { ok: true });
 }
 
+function requestOrigin(req) {
+  const proto = req.headers["x-forwarded-proto"] || "https";
+  const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost:5173";
+  return process.env.APP_ORIGIN || `${proto}://${host}`;
+}
+
+function platformSmtp() {
+  const host = process.env.SMTP_HOST;
+  const fromEmail = process.env.SMTP_FROM || process.env.SMTP_USER;
+  if (!host || !fromEmail) return null;
+  return {
+    preset: "custom",
+    host,
+    port: Number(process.env.SMTP_PORT || 587),
+    secure: process.env.SMTP_SECURE === "1",
+    username: process.env.SMTP_USER || "",
+    password: process.env.SMTP_PASS || "",
+    fromEmail,
+    fromName: process.env.SMTP_FROM_NAME || "SSLgenro",
+  };
+}
+
+async function mailerForReset() {
+  const platform = platformSmtp();
+  if (platform && smtpReady(platform)) return platform;
+  const users = await listUsers();
+  const admin = users.find((u) => u.role === "admin" && smtpReady(u.smtp || {}));
+  if (admin) return admin.smtp;
+  const any = users.find((u) => smtpReady(u.smtp || {}));
+  return any?.smtp || null;
+}
+
+async function sendResetMail(req, user, { admin } = {}) {
+  const smtp = await mailerForReset();
+  if (!smtp) {
+    throw Object.assign(
+      new Error("Password reset email is not configured. Ask an administrator to set a new password, or save SMTP in Settings."),
+      { status: 503 }
+    );
+  }
+  const token = await createResetToken(user.id);
+  const mail = admin
+    ? adminResetEmail({ origin: requestOrigin(req), token, adminEmail: admin.email })
+    : resetEmail({ origin: requestOrigin(req), token });
+  await sendMail(smtp, { to: user.email, ...mail });
+  return token;
+}
+
+async function handleForgot(req, res) {
+  const body = await readBody(req);
+  assertEmail(body.email, { strictContact: false });
+  const user = await getUserByEmail(String(body.email).trim().toLowerCase());
+  const generic = { ok: true, message: "If that email has an account, a reset link was sent." };
+  if (!user) return json(res, 200, generic);
+  try {
+    await sendResetMail(req, user);
+  } catch (err) {
+    if (err.status === 503) throw err;
+    throw Object.assign(new Error("Could not send the reset email. Try again or ask an administrator."), { status: 502 });
+  }
+  return json(res, 200, generic);
+}
+
+async function handleReset(req, res) {
+  const body = await readBody(req);
+  const record = await consumeResetToken(body.token);
+  if (!record) {
+    throw Object.assign(new Error("This reset link is invalid or expired."), { status: 400 });
+  }
+  const user = await getUser(record.userId);
+  if (!user) {
+    throw Object.assign(new Error("Account not found."), { status: 404 });
+  }
+  await setPassword(user, body.password);
+  await destroySessionsForUser(user.id);
+  const session = await createSession(user.id);
+  setSessionCookie(res, session.token);
+  return json(res, 200, { user: publicUser(user), token: session.token });
+}
+
+async function handleChangePassword(req, res, user) {
+  const body = await readBody(req);
+  await changePassword(user, body.currentPassword, body.password);
+  await destroySessionsForUser(user.id);
+  const session = await createSession(user.id);
+  setSessionCookie(res, session.token);
+  return json(res, 200, { ok: true, token: session.token, user: publicUser(user) });
+}
+
+async function requireAdmin(user) {
+  if (!isAdmin(user)) {
+    throw Object.assign(new Error("Administrator access required."), { status: 403 });
+  }
+}
+
+async function handleAdminUsers(res, user) {
+  await requireAdmin(user);
+  const users = await listUsers();
+  return json(res, 200, { users: users.map(publicAccount) });
+}
+
+async function handleAdminReset(req, res, admin) {
+  await requireAdmin(admin);
+  const body = await readBody(req);
+  const email = String(body.email || "").trim().toLowerCase();
+  const user = body.userId ? await getUser(body.userId) : await getUserByEmail(email);
+  if (!user) {
+    throw Object.assign(new Error("Account not found."), { status: 404 });
+  }
+  if (body.password) {
+    await setPassword(user, body.password);
+    await destroySessionsForUser(user.id);
+    return json(res, 200, { ok: true, mode: "password", user: publicAccount(user) });
+  }
+  await sendResetMail(req, user, { admin });
+  return json(res, 200, { ok: true, mode: "email", user: publicAccount(user) });
+}
+
 async function handleMe(req, res) {
   const user = await requireUser(req);
   return json(res, 200, { user: publicUser(user) });
@@ -417,8 +552,20 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && pathname === "/api/auth/login") return await handleLogin(req, res);
     if (req.method === "POST" && pathname === "/api/auth/logout") return await handleLogout(req, res);
     if (req.method === "GET" && pathname === "/api/auth/me") return await handleMe(req, res);
+    if (req.method === "POST" && pathname === "/api/auth/forgot") return await handleForgot(req, res);
+    if (req.method === "POST" && pathname === "/api/auth/reset") return await handleReset(req, res);
 
     const user = await requireUser(req);
+
+    if (req.method === "POST" && pathname === "/api/auth/password") {
+      return await handleChangePassword(req, res, user);
+    }
+    if (req.method === "GET" && pathname === "/api/admin/users") {
+      return await handleAdminUsers(res, user);
+    }
+    if (req.method === "POST" && pathname === "/api/admin/reset") {
+      return await handleAdminReset(req, res, user);
+    }
 
     if (req.method === "GET" && pathname === "/api/settings") {
       return json(res, 200, { user: publicUser(user) });

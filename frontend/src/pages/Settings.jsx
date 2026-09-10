@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "../AuthContext.jsx";
-import { saveSettings, testDns, testMail } from "../api.js";
+import { changePassword, saveSettings, setToken, testDns, testMail } from "../api.js";
 
 const SMTP_PRESETS = {
   gmail: { host: "smtp.gmail.com", port: 587, hint: "Use a Gmail app password, not your normal login." },
@@ -35,6 +35,11 @@ export default function Settings() {
   const [mailError, setMailError] = useState("");
   const [dnsNote, setDnsNote] = useState("");
   const [dnsError, setDnsError] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [nextPassword, setNextPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passNote, setPassNote] = useState("");
+  const [passError, setPassError] = useState("");
 
   function update(field, value) {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -169,6 +174,75 @@ export default function Settings() {
             </p>
           </div>
         </header>
+
+        <form
+          className="panel settings-panel"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setPassError("");
+            setPassNote("");
+            if (nextPassword !== confirmPassword) {
+              setPassError("Passwords do not match.");
+              return;
+            }
+            setBusy("password");
+            try {
+              const data = await changePassword({ currentPassword, password: nextPassword });
+              if (data.token) setToken(data.token);
+              setCurrentPassword("");
+              setNextPassword("");
+              setConfirmPassword("");
+              setPassNote("Password updated. Other sessions were signed out.");
+            } catch (err) {
+              setPassError(err.message);
+            } finally {
+              setBusy("");
+            }
+          }}
+        >
+          <header className="panel-head">
+            <p className="eyebrow">Account</p>
+            <h2>Change password</h2>
+            <p>Use this when you still know the current password. Forgot it? Use Sign in, then Forgot password.</p>
+          </header>
+          <label htmlFor="currentPassword">Current password</label>
+          <input
+            id="currentPassword"
+            type="password"
+            required
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            autoComplete="current-password"
+          />
+          <label htmlFor="nextPassword">New password</label>
+          <input
+            id="nextPassword"
+            type="password"
+            required
+            minLength={8}
+            value={nextPassword}
+            onChange={(e) => setNextPassword(e.target.value)}
+            autoComplete="new-password"
+            placeholder="At least 8 characters"
+          />
+          <label htmlFor="confirmPassword">Confirm new password</label>
+          <input
+            id="confirmPassword"
+            type="password"
+            required
+            minLength={8}
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            autoComplete="new-password"
+          />
+          {passError && <p className="banner warn">{passError}</p>}
+          {passNote && <p className="banner ok">{passNote}</p>}
+          <div className="actions">
+            <button className="primary-btn" type="submit" disabled={Boolean(busy)}>
+              Update password
+            </button>
+          </div>
+        </form>
 
         <form className="panel settings-panel" onSubmit={onSaveMail}>
           <header className="panel-head">

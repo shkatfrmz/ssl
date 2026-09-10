@@ -36,11 +36,26 @@ export function publicUser(user) {
     id: user.id,
     email: user.email,
     name: user.name || "",
+    role: user.role || "user",
     createdAt: user.createdAt,
     smtp: publicSmtp(user.smtp || {}),
     dns: publicDns(user.dns || {}),
     notify: { ...defaultNotify(), ...(user.notify || {}) },
   };
+}
+
+export function publicAccount(user) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name || "",
+    role: user.role || "user",
+    createdAt: user.createdAt,
+  };
+}
+
+export function isAdmin(user) {
+  return (user?.role || "user") === "admin";
 }
 
 export async function getUser(id) {
@@ -69,12 +84,16 @@ export async function createUser({ email, password, name }) {
   if (!password || String(password).length < 8) {
     throw Object.assign(new Error("Password must be at least 8 characters."), { status: 400 });
   }
+  const users = await listUsers();
+  const bootstrap = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const role = !users.length || (bootstrap && normalized === bootstrap) ? "admin" : "user";
   const user = {
     id: randomUUID(),
     email: normalized,
     name: String(name || "").trim().slice(0, 80),
     passwordHash: await hashPassword(password),
     createdAt: Date.now(),
+    role,
     smtp: {},
     dns: { provider: "none" },
     notify: defaultNotify(),
@@ -160,4 +179,47 @@ export async function updateSettings(user, body) {
   }
   await saveUser(user);
   return user;
+}
+
+function assertPassword(password) {
+  if (!password || String(password).length < 8) {
+    throw Object.assign(new Error("Password must be at least 8 characters."), { status: 400 });
+  }
+}
+
+export async function setPassword(user, password) {
+  assertPassword(password);
+  user.passwordHash = await hashPassword(password);
+  user.passwordChangedAt = Date.now();
+  await saveUser(user);
+  return user;
+}
+
+export async function changePassword(user, currentPassword, nextPassword) {
+  const ok = await verifyPassword(currentPassword, user.passwordHash);
+  if (!ok) {
+    throw Object.assign(new Error("Current password is incorrect."), { status: 400 });
+  }
+  if (String(currentPassword) === String(nextPassword)) {
+    throw Object.assign(new Error("Choose a different password."), { status: 400 });
+  }
+  return setPassword(user, nextPassword);
+}
+
+export async function ensureAdmin() {
+  const users = await listUsers();
+  const bootstrap = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  if (bootstrap) {
+    const match = users.find((u) => u.email === bootstrap);
+    if (match && match.role !== "admin") {
+      match.role = "admin";
+      await saveUser(match);
+    }
+  }
+  if (users.some((u) => u.role === "admin")) return;
+  const first = users.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))[0];
+  if (first) {
+    first.role = "admin";
+    await saveUser(first);
+  }
 }

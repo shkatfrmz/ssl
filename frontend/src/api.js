@@ -99,3 +99,23 @@ export function testDns() {
 export function renewCert(id) {
   return request(`/api/certs/${id}/renew`, { method: "POST", body: "{}" });
 }
+
+export function forgotPassword(email) {
+  return request("/api/auth/forgot", { method: "POST", body: JSON.stringify({ email }) });
+}
+
+export function resetPassword(payload) {
+  return request("/api/auth/reset", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function changePassword(payload) {
+  return request("/api/auth/password", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function listUsers() {
+  return request("/api/admin/users");
+}
+
+export function adminReset(payload) {
+  return request("/api/admin/reset", { method: "POST", body: JSON.stringify(payload) });
+}
