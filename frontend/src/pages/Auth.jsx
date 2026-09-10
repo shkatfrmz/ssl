@@ -51,7 +51,13 @@ export default function Auth() {
             {mode === "signup" && (
               <>
                 <label htmlFor="name">Name</label>
-                <input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Alex Rivera" />
+                <input
+                  id="name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Alex Rivera"
+                />
               </>
             )}
             <label htmlFor="email">Work email</label>

@@ -21,6 +21,11 @@ export function publicCert(cert, { includeSecrets = false } = {}) {
     issuer: cert.issuer,
     revokedAt: cert.revokedAt || null,
     createdAt: cert.createdAt,
+    reminder: Boolean(cert.reminder),
+    autoRenew: Boolean(cert.autoRenew),
+    verificationType: cert.verificationType || null,
+    lastRenewedAt: cert.lastRenewedAt || null,
+    renewError: cert.renewError || null,
   };
   if (!includeSecrets) return base;
   return {
@@ -90,5 +95,9 @@ export function certFromOrder(order) {
     issuedAt: issued.issuedAt,
     createdAt: Date.now(),
     revokedAt: null,
+    reminder: Boolean(order.reminder),
+    autoRenew: Boolean(order.autoRenew),
+    notifyEmail: order.email,
+    verificationType: order.verificationType || null,
   };
 }

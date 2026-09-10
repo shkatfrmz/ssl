@@ -38,3 +38,7 @@ Optional environment on the API:
 3. Publish the challenge file or TXT record
 4. Self-test from SSLgenro, then issue
 5. Manage downloads, revocation, and deletion from the vault
+6. In Settings, store SMTP (Gmail app password, Office 365, or Postfix) so issue and expiry mail is sent
+7. Optional: store a Cloudflare Zone DNS Edit token so DNS-01 certificates auto-renew without a second TXT step
+
+Issued certificates and expiry reminders are emailed only after SMTP is saved. Let's Encrypt always re-validates on renew; unattended DNS-01 renew publishes `_acme-challenge` TXT records through Cloudflare, then removes them.

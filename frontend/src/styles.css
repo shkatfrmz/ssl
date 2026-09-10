@@ -293,10 +293,16 @@ label,
   color: #c9d7ea;
 }
 
+input:not([type]),
 input[type="text"],
 input[type="email"],
-input[type="password"] {
+input[type="password"],
+input[type="search"],
+input[type="url"],
+input[type="tel"],
+input[type="number"] {
   width: 100%;
+  max-width: 100%;
   height: 48px;
   border-radius: 12px;
   border: 1px solid var(--line);
@@ -304,11 +310,18 @@ input[type="password"] {
   color: var(--text);
   padding: 0 14px;
   font: inherit;
+  display: block;
+  box-sizing: border-box;
 }
 
+input:not([type]):focus,
 input[type="text"]:focus,
 input[type="email"]:focus,
 input[type="password"]:focus,
+input[type="search"]:focus,
+input[type="url"]:focus,
+input[type="tel"]:focus,
+input[type="number"]:focus,
 textarea:focus {
   outline: 2px solid rgba(62, 224, 197, 0.45);
   border-color: transparent;
@@ -736,4 +749,24 @@ textarea:focus {
   .panel {
     padding: 20px;
   }
+}
+
+.settings-layout {
+  max-width: 760px;
+  display: grid;
+  gap: 20px;
+}
+
+.settings-panel h2 {
+  margin: 0 0 8px;
+}
+
+.settings-panel .actions {
+  margin-top: 18px;
+}
+
+.settings-panel .primary-btn,
+.settings-panel .secondary-btn,
+.settings-panel .ghost {
+  margin-right: 10px;
 }

@@ -52,6 +52,15 @@ export default function ChallengeStep({ order, busy, checkNote, onCheck, onIssue
         </p>
       )}
 
+      {order.autoPublished && (
+        <p className="banner ok">
+          Cloudflare published the TXT records from Settings. Wait a minute, then self-test. They are removed after issue.
+        </p>
+      )}
+      {order.autoPublishError && (
+        <p className="banner warn">Automatic DNS publish failed: {order.autoPublishError}. Add the TXT records below manually.</p>
+      )}
+
       <ol className="guide-list">
         {dns ? (
           <>

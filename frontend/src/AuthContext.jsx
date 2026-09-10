@@ -38,6 +38,11 @@ export function AuthProvider({ children }) {
           setUser(null);
         }
       },
+      async refreshUser() {
+        const data = await me();
+        setUser(data.user);
+        return data.user;
+      },
     }),
     [user, ready]
   );

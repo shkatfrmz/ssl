@@ -83,3 +83,19 @@ export function revokeCert(id) {
 export function deleteCert(id) {
   return request(`/api/certs/${id}`, { method: "DELETE" });
 }
+
+export function saveSettings(payload) {
+  return request("/api/settings", { method: "PATCH", body: JSON.stringify(payload) });
+}
+
+export function testMail() {
+  return request("/api/settings/test-mail", { method: "POST", body: "{}" });
+}
+
+export function testDns() {
+  return request("/api/settings/test-dns", { method: "POST", body: "{}" });
+}
+
+export function renewCert(id) {
+  return request(`/api/certs/${id}/renew`, { method: "POST", body: "{}" });
+}

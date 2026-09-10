@@ -5,6 +5,7 @@ import Guide from "./pages/Guide.jsx";
 import Faq from "./pages/Faq.jsx";
 import Auth from "./pages/Auth.jsx";
 import Vault from "./pages/Vault.jsx";
+import Settings from "./pages/Settings.jsx";
 
 const PUBLIC_PAGES = {
   guide: "How it works",
@@ -16,7 +17,7 @@ function Shell() {
   const [page, setPage] = useState("generator");
   const year = useMemo(() => new Date().getFullYear(), []);
 
-  const gated = page === "generator" || page === "vault";
+  const gated = page === "generator" || page === "vault" || page === "settings";
 
   return (
     <div className="shell">
@@ -74,6 +75,13 @@ function Shell() {
             ))}
             {user ? (
               <>
+                <button
+                  className={page === "settings" ? "nav-link active" : "nav-link"}
+                  onClick={() => setPage("settings")}
+                  type="button"
+                >
+                  Settings
+                </button>
                 <span className="nav-user">{user.email}</span>
                 <button className="nav-cta" type="button" onClick={() => logout()}>
                   Sign out
@@ -99,6 +107,7 @@ function Shell() {
         {ready && gated && !user && <Auth />}
         {ready && page === "generator" && user && <Generator user={user} onGuide={() => setPage("guide")} />}
         {ready && page === "vault" && user && <Vault onIssue={() => setPage("generator")} />}
+        {ready && page === "settings" && user && <Settings />}
         {ready && page === "guide" && <Guide onStart={() => setPage("generator")} />}
         {ready && page === "faq" && <Faq onStart={() => setPage("generator")} />}
       </main>

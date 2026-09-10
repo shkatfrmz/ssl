@@ -11,8 +11,12 @@ import {
   setSessionCookie,
   clearSessionCookie,
 } from "./auth.js";
-import { createUser, authenticate, getUser, publicUser } from "./users.js";
+import { createUser, authenticate, getUser, publicUser, updateSettings } from "./users.js";
 import { saveCert, getCert, listCerts, removeCert, publicCert, certFromOrder } from "./certs.js";
+import { sendMail, smtpReady } from "./mailer.js";
+import { notifyIssued } from "./notify.js";
+import { startMaintenance, renewCertificate } from "./renew.js";
+import { publishChallenges, cleanupChallenges, verifyCloudflare } from "./dns.js";
 
 const PORT = Number(process.env.PORT || 3001);
 const ACME_MODE = process.env.ACME_MODE === "staging" ? "staging" : "live";
@@ -78,6 +82,9 @@ function publicOrder(order, extra = {}) {
     email: order.email,
     verificationType: order.verificationType,
     reminder: Boolean(order.reminder),
+    autoRenew: Boolean(order.autoRenew),
+    autoPublished: Boolean(order.autoPublished),
+    autoPublishError: order.autoPublishError || null,
     mode: order.mode,
     demo: Boolean(order.demo),
     createdAt: order.createdAt,
@@ -244,6 +251,7 @@ async function handleCreate(req, res, user) {
     email: contactEmail,
     verificationType,
     reminder: Boolean(body.reminder),
+    autoRenew: Boolean(body.autoRenew),
     mode: demo ? "demo" : ACME_MODE,
     demo,
     createdAt: Date.now(),
@@ -261,8 +269,16 @@ async function handleCreate(req, res, user) {
   const challenges = await client.buildChallenges(order, verificationType);
   base.orderUrl = orderUrl;
   base.challenges = challenges;
+  if (verificationType === "dns" && user.dns?.provider === "cloudflare" && user.dns?.token) {
+    try {
+      base.dnsRecords = await publishChallenges(user.dns, challenges);
+      base.autoPublished = true;
+    } catch (err) {
+      base.autoPublishError = err.message;
+    }
+  }
   await saveOrder(base);
-  return json(res, 201, publicOrder(base));
+  return json(res, 201, publicOrder(base, { autoPublished: Boolean(base.autoPublished), autoPublishError: base.autoPublishError || null }));
 }
 
 async function handleCheck(id, res, user) {
@@ -303,7 +319,9 @@ async function handleIssue(id, res, user) {
     order.certificate = buildDemoCertificate(order.domains);
     order.status = "issued";
     await saveOrder(order);
-    await saveCert(certFromOrder(order));
+    const stored = certFromOrder(order);
+    await saveCert(stored);
+    notifyIssued(user, stored).catch((err) => console.error("issue mail failed", err.message));
     return json(res, 200, publicOrder(order));
   }
 
@@ -319,8 +337,47 @@ async function handleIssue(id, res, user) {
   order.status = "issued";
   order.error = null;
   await saveOrder(order);
-  await saveCert(certFromOrder(order));
+  const stored = certFromOrder(order);
+  await saveCert(stored);
+  if (order.dnsRecords?.length) {
+    cleanupChallenges(user.dns || {}, order.dnsRecords).catch(() => {});
+  }
+  notifyIssued(user, stored).catch((err) => console.error("issue mail failed", err.message));
   return json(res, 200, publicOrder(order));
+}
+
+async function handleSettings(req, res, user) {
+  const body = await readBody(req);
+  const updated = await updateSettings(user, body);
+  return json(res, 200, { user: publicUser(updated) });
+}
+
+async function handleTestMail(req, res, user) {
+  if (!smtpReady(user.smtp || {})) {
+    throw Object.assign(new Error("Save SMTP host and from-address in Settings first."), { status: 400 });
+  }
+  const to = user.email;
+  await sendMail(user.smtp, {
+    to,
+    subject: "SSLgenro: SMTP test",
+    text: "SSLgenro can send mail with the SMTP account stored on this profile.\n",
+  });
+  return json(res, 200, { ok: true, to });
+}
+
+async function handleTestDns(req, res, user) {
+  const dns = user.dns || {};
+  if (dns.provider !== "cloudflare" || !dns.token) {
+    throw Object.assign(new Error("Save a Cloudflare API token in Settings first."), { status: 400 });
+  }
+  const result = await verifyCloudflare(dns);
+  return json(res, 200, result);
+}
+
+async function handleRenew(id, res, user) {
+  const cert = await ownedCert(id, user);
+  const renewed = await renewCertificate(user, cert, { clientFor, acmMode: ACME_MODE });
+  return json(res, 200, { cert: publicCert(renewed, { includeSecrets: true }) });
 }
 
 async function handleRevoke(id, req, res, user) {
@@ -346,8 +403,8 @@ const server = createServer(async (req, res) => {
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
       });
       return res.end();
     }
@@ -362,6 +419,19 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && pathname === "/api/auth/me") return await handleMe(req, res);
 
     const user = await requireUser(req);
+
+    if (req.method === "GET" && pathname === "/api/settings") {
+      return json(res, 200, { user: publicUser(user) });
+    }
+    if (req.method === "PATCH" && pathname === "/api/settings") {
+      return await handleSettings(req, res, user);
+    }
+    if (req.method === "POST" && pathname === "/api/settings/test-mail") {
+      return await handleTestMail(req, res, user);
+    }
+    if (req.method === "POST" && pathname === "/api/settings/test-dns") {
+      return await handleTestDns(req, res, user);
+    }
 
     if (req.method === "POST" && pathname === "/api/orders") {
       return await handleCreate(req, res, user);
@@ -399,6 +469,11 @@ const server = createServer(async (req, res) => {
       return await handleRevoke(revokeMatch[1], req, res, user);
     }
 
+    const renewMatch = pathname.match(/^\/api\/certs\/([0-9a-f-]{36})\/renew$/i);
+    if (req.method === "POST" && renewMatch) {
+      return await handleRenew(renewMatch[1], res, user);
+    }
+
     if (req.method === "DELETE" && certMatch) {
       const cert = await ownedCert(certMatch[1], user);
       if (cert.status === "active" && !cert.demo && cert.certificate && !cert.certificate.includes("DEMO")) {
@@ -419,6 +494,8 @@ const server = createServer(async (req, res) => {
     json(res, status, { error: err.message || "Unexpected server error." });
   }
 });
+
+startMaintenance({ clientFor, acmMode: ACME_MODE });
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`SSLgenro API listening on ${PORT} (ACME ${ACME_MODE})`);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { deleteCert, getCert, listCerts, revokeCert } from "../api.js";
+import { deleteCert, getCert, listCerts, renewCert, revokeCert } from "../api.js";
 
 function download(filename, content) {
   const blob = new Blob([content], { type: "text/plain" });
@@ -59,6 +59,22 @@ export default function Vault({ onIssue }) {
     }
   }
 
+  async function onRenew(id) {
+    if (!window.confirm("Renew now? DNS-01 needs a Cloudflare token in Settings so TXT records are published automatically.")) return;
+    setError("");
+    setBusyId(id);
+    try {
+      const data = await renewCert(id);
+      await refresh();
+      setDetail(data.cert);
+      setOpenId(data.cert.id);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId("");
+    }
+  }
+
   async function onDelete(id) {
     if (!window.confirm("Delete this certificate from your vault? Active certs are revoked first when possible.")) return;
     setError("");
@@ -109,16 +125,23 @@ export default function Vault({ onIssue }) {
               <div>
                 <h3>{cert.domains.join(", ")}</h3>
                 <p className="field-hint">
-                  {cert.status === "revoked" ? "Revoked" : "Active"}
+                  {cert.status === "revoked" ? "Revoked" : cert.status === "replaced" ? "Replaced" : "Active"}
                   {cert.demo ? " · preview" : ""}
+                  {cert.autoRenew ? " · auto-renew" : ""}
                   {cert.notAfter ? ` · until ${cert.notAfter}` : ""}
+                  {cert.renewError ? ` · renew error: ${cert.renewError}` : ""}
                 </p>
               </div>
               <div className="actions">
                 <button className="ghost" type="button" disabled={busyId === cert.id} onClick={() => onOpen(cert.id)}>
                   Open
                 </button>
-                {cert.status !== "revoked" && (
+                {cert.status === "active" && (
+                  <button className="ghost" type="button" disabled={busyId === cert.id} onClick={() => onRenew(cert.id)}>
+                    Renew
+                  </button>
+                )}
+                {cert.status === "active" && (
                   <button className="ghost danger" type="button" disabled={busyId === cert.id} onClick={() => onRevoke(cert.id)}>
                     Revoke
                   </button>

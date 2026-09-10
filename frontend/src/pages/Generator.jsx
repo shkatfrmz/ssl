@@ -7,7 +7,8 @@ const INITIAL = {
   domains: "",
   email: "",
   verificationType: "http",
-  reminder: false,
+  reminder: true,
+  autoRenew: true,
   agreeTos: false,
 };
 
@@ -47,6 +48,7 @@ export default function Generator({ onGuide, user }) {
         email: form.email,
         verificationType,
         reminder: form.reminder,
+        autoRenew: form.autoRenew,
         agreeTos: form.agreeTos,
       });
       setOrder(created);
@@ -108,7 +110,7 @@ export default function Generator({ onGuide, user }) {
           <h1>Trusted certificates, issued in minutes.</h1>
           <p className="lede">
             SSLgenro talks to the Let's Encrypt ACME API on your behalf. Prove domain control, then download a 90-day
-            certificate, chain, and private key. No login, no hosting plugin.
+            certificate, chain, and private key. Store SMTP and a DNS token in Settings for mail and unattended renew.
           </p>
           <ul className="pitch-list">
             <li>
@@ -201,7 +203,17 @@ export default function Generator({ onGuide, user }) {
                       checked={form.reminder}
                       onChange={(e) => update("reminder", e.target.checked)}
                     />
-                    <span>Email a reminder 7 days before expiry</span>
+                    <span>Email a reminder 7 days before expiry (requires SMTP in Settings)</span>
+                  </label>
+
+                  <label className="check-row">
+                    <input
+                      id="autoRenew"
+                      type="checkbox"
+                      checked={form.autoRenew}
+                      onChange={(e) => update("autoRenew", e.target.checked)}
+                    />
+                    <span>Auto-renew with stored DNS API credentials and email the new PEMs</span>
                   </label>
 
                   <label className="check-row">
