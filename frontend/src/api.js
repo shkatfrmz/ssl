@@ -1,0 +1,85 @@
+const TOKEN_KEY = "sslgenro_token";
+
+export function getToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function request(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(path, {
+    credentials: "include",
+    ...options,
+    headers,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || data.message || "Request failed.");
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+export function signup(payload) {
+  return request("/api/auth/signup", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function login(payload) {
+  return request("/api/auth/login", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function logout() {
+  return request("/api/auth/logout", { method: "POST", body: "{}" });
+}
+
+export function me() {
+  return request("/api/auth/me");
+}
+
+export function createOrder(payload) {
+  return request("/api/orders", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function getOrder(id) {
+  return request(`/api/orders/${id}`);
+}
+
+export function checkOrder(id) {
+  return request(`/api/orders/${id}/check`, { method: "POST", body: "{}" });
+}
+
+export function issueOrder(id) {
+  return request(`/api/orders/${id}/issue`, { method: "POST", body: "{}" });
+}
+
+export function listCerts() {
+  return request("/api/certs");
+}
+
+export function getCert(id) {
+  return request(`/api/certs/${id}`);
+}
+
+export function revokeCert(id) {
+  return request(`/api/certs/${id}/revoke`, { method: "POST", body: "{}" });
+}
+
+export function deleteCert(id) {
+  return request(`/api/certs/${id}`, { method: "DELETE" });
+}

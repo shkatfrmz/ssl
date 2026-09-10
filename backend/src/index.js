@@ -1,0 +1,425 @@
+import { createServer } from "node:http";
+import { randomUUID, generateKeyPairSync, createHash } from "node:crypto";
+import { AcmeClient } from "./acme.js";
+import { parseDomains, assertDomains, assertEmail, needsDns } from "./validate.js";
+import { saveOrder, getOrder, pruneOrders } from "./store.js";
+import {
+  createSession,
+  destroySession,
+  getSession,
+  readSessionToken,
+  setSessionCookie,
+  clearSessionCookie,
+} from "./auth.js";
+import { createUser, authenticate, getUser, publicUser } from "./users.js";
+import { saveCert, getCert, listCerts, removeCert, publicCert, certFromOrder } from "./certs.js";
+
+const PORT = Number(process.env.PORT || 3001);
+const ACME_MODE = process.env.ACME_MODE === "staging" ? "staging" : "live";
+const MAX_BODY = 1_000_000;
+
+setInterval(() => pruneOrders().catch(() => {}), 6 * 60 * 60 * 1000);
+pruneOrders().catch(() => {});
+
+function json(res, status, body, extraHeaders = {}) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    ...extraHeaders,
+  });
+  res.end(payload);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(Object.assign(new Error("Request too large."), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(Object.assign(new Error("Invalid JSON body."), { status: 400 }));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+async function requireUser(req) {
+  const token = readSessionToken(req);
+  const session = await getSession(token);
+  if (!session) {
+    throw Object.assign(new Error("Sign in to continue."), { status: 401 });
+  }
+  const user = await getUser(session.userId);
+  if (!user) {
+    throw Object.assign(new Error("Account not found."), { status: 401 });
+  }
+  return user;
+}
+
+function publicOrder(order, extra = {}) {
+  return {
+    id: order.id,
+    status: order.status,
+    domains: order.domains,
+    email: order.email,
+    verificationType: order.verificationType,
+    reminder: Boolean(order.reminder),
+    mode: order.mode,
+    demo: Boolean(order.demo),
+    createdAt: order.createdAt,
+    challenges: (order.challenges || []).map((c) => ({
+      domain: c.domain,
+      type: c.type,
+      token: c.token,
+      keyAuthorization: c.keyAuthorization,
+      filePath: c.filePath,
+      fileUrl: c.fileUrl,
+      recordName: c.recordName,
+      recordValue: c.recordValue,
+      status: c.status,
+    })),
+    certificate: order.certificate
+      ? {
+          domains: order.certificate.domains,
+          certificate: order.certificate.certificate,
+          intermediate: order.certificate.intermediate,
+          chain: order.certificate.chain,
+          privateKey: order.certificate.privateKey,
+          notAfter: order.certificate.notAfter,
+          issuer: order.certificate.issuer,
+          issuedAt: order.certificate.issuedAt,
+        }
+      : null,
+    error: order.error || null,
+    ...extra,
+  };
+}
+
+function isDemoRequest(domains, flag) {
+  if (flag) return true;
+  if (process.env.ACME_MODE === "demo") return true;
+  return domains.every(
+    (d) => d === "example.com" || d === "www.example.com" || d.endsWith(".example.com") || d === "*.example.com"
+  );
+}
+
+function demoToken(domain) {
+  return createHash("sha256").update(`sslgenro-demo:${domain}`).digest("hex").slice(0, 43);
+}
+
+function buildDemoChallenges(domains, verificationType) {
+  return domains.map((domain) => {
+    const token = demoToken(domain);
+    const keyAuthorization = `${token}.demo-thumbprint-sslgenro`;
+    if (verificationType === "dns") {
+      const host = domain.replace(/^\*\./, "");
+      return {
+        domain,
+        type: "dns-01",
+        token,
+        keyAuthorization,
+        recordName: `_acme-challenge.${host}`,
+        recordValue: createHash("sha256").update(keyAuthorization).digest("base64url"),
+        status: "pending",
+      };
+    }
+    return {
+      domain,
+      type: "http-01",
+      token,
+      keyAuthorization,
+      filePath: `/.well-known/acme-challenge/${token}`,
+      fileUrl: `http://${domain}/.well-known/acme-challenge/${token}`,
+      status: "pending",
+    };
+  });
+}
+
+function buildDemoCertificate(domains) {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const notAfter = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+  const fakeLeaf = [
+    "-----BEGIN CERTIFICATE-----",
+    "This is a DEMO certificate from SSLgenro. It is not trusted and will",
+    "not work in browsers. Issue a real certificate with a domain you own.",
+    Buffer.from(domains.join(",")).toString("base64"),
+    "-----END CERTIFICATE-----",
+  ].join("\n");
+  return {
+    certificate: fakeLeaf,
+    intermediate: "-----BEGIN CERTIFICATE-----\nDEMO-INTERMEDIATE\n-----END CERTIFICATE-----\n",
+    chain: `${fakeLeaf}\n-----BEGIN CERTIFICATE-----\nDEMO-INTERMEDIATE\n-----END CERTIFICATE-----\n`,
+    privateKey: privateKey.export({ type: "pkcs8", format: "pem" }),
+    domains,
+    notAfter: notAfter.toUTCString(),
+    issuer: "CN=SSLgenro Demo (not a CA)",
+    issuedAt: new Date().toISOString(),
+    demo: true,
+  };
+}
+
+const clients = new Map();
+function clientFor(email, mode) {
+  const key = `${mode}:${email.toLowerCase()}`;
+  if (!clients.has(key)) clients.set(key, new AcmeClient({ email, mode }));
+  return clients.get(key);
+}
+
+async function ownedOrder(id, user) {
+  const order = await getOrder(id);
+  if (!order || order.userId !== user.id) {
+    throw Object.assign(new Error("Order not found or expired."), { status: 404 });
+  }
+  return order;
+}
+
+async function ownedCert(id, user) {
+  const cert = await getCert(id);
+  if (!cert || cert.userId !== user.id) {
+    throw Object.assign(new Error("Certificate not found."), { status: 404 });
+  }
+  return cert;
+}
+
+async function handleSignup(req, res) {
+  const body = await readBody(req);
+  assertEmail(body.email, { strictContact: false });
+  const user = await createUser({ email: body.email, password: body.password, name: body.name });
+  const session = await createSession(user.id);
+  setSessionCookie(res, session.token);
+  return json(res, 201, { user: publicUser(user), token: session.token });
+}
+
+async function handleLogin(req, res) {
+  const body = await readBody(req);
+  const user = await authenticate(body.email, body.password);
+  const session = await createSession(user.id);
+  setSessionCookie(res, session.token);
+  return json(res, 200, { user: publicUser(user), token: session.token });
+}
+
+async function handleLogout(req, res) {
+  await destroySession(readSessionToken(req));
+  clearSessionCookie(res);
+  return json(res, 200, { ok: true });
+}
+
+async function handleMe(req, res) {
+  const user = await requireUser(req);
+  return json(res, 200, { user: publicUser(user) });
+}
+
+async function handleCreate(req, res, user) {
+  const body = await readBody(req);
+  const domains = parseDomains(body.domains || body.domainName || "");
+  assertDomains(domains);
+  const demo = isDemoRequest(domains, body.demo);
+  const contactEmail = String(body.email || user.email).trim().toLowerCase();
+  assertEmail(contactEmail, { strictContact: !demo });
+  const verificationType = needsDns(domains, body.verificationType === "dns" ? "dns" : "http") ? "dns" : "http";
+  if (!body.agreeTos) {
+    throw Object.assign(new Error("You must accept the Let's Encrypt Subscriber Agreement."), { status: 400 });
+  }
+
+  const id = randomUUID();
+  const base = {
+    id,
+    userId: user.id,
+    status: "pending",
+    domains,
+    email: contactEmail,
+    verificationType,
+    reminder: Boolean(body.reminder),
+    mode: demo ? "demo" : ACME_MODE,
+    demo,
+    createdAt: Date.now(),
+    accountEmail: contactEmail,
+  };
+
+  if (demo) {
+    base.challenges = buildDemoChallenges(domains, verificationType);
+    await saveOrder(base);
+    return json(res, 201, publicOrder(base));
+  }
+
+  const client = clientFor(base.email, ACME_MODE);
+  const { orderUrl, order } = await client.createOrder(domains);
+  const challenges = await client.buildChallenges(order, verificationType);
+  base.orderUrl = orderUrl;
+  base.challenges = challenges;
+  await saveOrder(base);
+  return json(res, 201, publicOrder(base));
+}
+
+async function handleCheck(id, res, user) {
+  const order = await ownedOrder(id, user);
+  if (order.demo) {
+    order.status = "self_tested";
+    await saveOrder(order);
+    return json(res, 200, { ok: true, demo: true, message: "Demo self-test passed. Continue to issue a sample certificate." });
+  }
+  const client = clientFor(order.email, order.mode);
+  await client.ensureAccount();
+  const failures = [];
+  for (const challenge of order.challenges) {
+    const result =
+      challenge.type === "dns-01" ? await client.selfTestDns(challenge) : await client.selfTestHttp(challenge);
+    if (!result.ok) failures.push({ domain: challenge.domain, errors: result.errors });
+  }
+  if (failures.length) {
+    return json(res, 400, {
+      ok: false,
+      message:
+        order.verificationType === "dns"
+          ? "SSLgenro could not see the required TXT records yet. DNS can take a few minutes to propagate."
+          : "SSLgenro could not download the verification file(s). Confirm the file is publicly reachable over HTTP.",
+      failures,
+    });
+  }
+  order.status = "self_tested";
+  await saveOrder(order);
+  return json(res, 200, { ok: true, message: "Ownership files/records look good. You can issue the certificate." });
+}
+
+async function handleIssue(id, res, user) {
+  const order = await ownedOrder(id, user);
+  if (order.certificate) return json(res, 200, publicOrder(order));
+
+  if (order.demo) {
+    order.certificate = buildDemoCertificate(order.domains);
+    order.status = "issued";
+    await saveOrder(order);
+    await saveCert(certFromOrder(order));
+    return json(res, 200, publicOrder(order));
+  }
+
+  const client = clientFor(order.email, order.mode);
+  await client.ensureAccount();
+  for (const challenge of order.challenges) {
+    await client.validateChallenge(challenge.url);
+  }
+  await client.waitReady(order.orderUrl);
+  const certificate = await client.issueCertificate(order.orderUrl, order.domains);
+  order.certificate = certificate;
+  order.certificateUrl = certificate.certificateUrl;
+  order.status = "issued";
+  order.error = null;
+  await saveOrder(order);
+  await saveCert(certFromOrder(order));
+  return json(res, 200, publicOrder(order));
+}
+
+async function handleRevoke(id, req, res, user) {
+  const cert = await ownedCert(id, user);
+  if (cert.status === "revoked") {
+    return json(res, 200, { cert: publicCert(cert) });
+  }
+  if (!cert.demo && cert.certificate && cert.certificate.includes("BEGIN CERTIFICATE") && !cert.certificate.includes("DEMO")) {
+    const client = clientFor(cert.accountEmail || user.email, cert.mode === "demo" ? "live" : cert.mode);
+    await client.revokeCertificate(cert.certificate);
+  }
+  cert.status = "revoked";
+  cert.revokedAt = new Date().toISOString();
+  await saveCert(cert);
+  return json(res, 200, { cert: publicCert(cert) });
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const { pathname } = url;
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+      });
+      return res.end();
+    }
+
+    if (req.method === "GET" && pathname === "/api/health") {
+      return json(res, 200, { ok: true, service: "sslgenro", acmeMode: ACME_MODE });
+    }
+
+    if (req.method === "POST" && pathname === "/api/auth/signup") return await handleSignup(req, res);
+    if (req.method === "POST" && pathname === "/api/auth/login") return await handleLogin(req, res);
+    if (req.method === "POST" && pathname === "/api/auth/logout") return await handleLogout(req, res);
+    if (req.method === "GET" && pathname === "/api/auth/me") return await handleMe(req, res);
+
+    const user = await requireUser(req);
+
+    if (req.method === "POST" && pathname === "/api/orders") {
+      return await handleCreate(req, res, user);
+    }
+
+    const orderMatch = pathname.match(/^\/api\/orders\/([0-9a-f-]{36})$/i);
+    if (req.method === "GET" && orderMatch) {
+      const order = await ownedOrder(orderMatch[1], user);
+      return json(res, 200, publicOrder(order));
+    }
+
+    const checkMatch = pathname.match(/^\/api\/orders\/([0-9a-f-]{36})\/check$/i);
+    if (req.method === "POST" && checkMatch) {
+      return await handleCheck(checkMatch[1], res, user);
+    }
+
+    const issueMatch = pathname.match(/^\/api\/orders\/([0-9a-f-]{36})\/issue$/i);
+    if (req.method === "POST" && issueMatch) {
+      return await handleIssue(issueMatch[1], res, user);
+    }
+
+    if (req.method === "GET" && pathname === "/api/certs") {
+      const certs = await listCerts(user.id);
+      return json(res, 200, { certs: certs.map((c) => publicCert(c)) });
+    }
+
+    const certMatch = pathname.match(/^\/api\/certs\/([0-9a-f-]{36})$/i);
+    if (req.method === "GET" && certMatch) {
+      const cert = await ownedCert(certMatch[1], user);
+      return json(res, 200, { cert: publicCert(cert, { includeSecrets: true }) });
+    }
+
+    const revokeMatch = pathname.match(/^\/api\/certs\/([0-9a-f-]{36})\/revoke$/i);
+    if (req.method === "POST" && revokeMatch) {
+      return await handleRevoke(revokeMatch[1], req, res, user);
+    }
+
+    if (req.method === "DELETE" && certMatch) {
+      const cert = await ownedCert(certMatch[1], user);
+      if (cert.status === "active" && !cert.demo && cert.certificate && !cert.certificate.includes("DEMO")) {
+        try {
+          const client = clientFor(cert.accountEmail || user.email, cert.mode === "demo" ? "live" : cert.mode);
+          await client.revokeCertificate(cert.certificate);
+        } catch {
+          /* still allow local delete */
+        }
+      }
+      await removeCert(cert.id);
+      return json(res, 200, { ok: true });
+    }
+
+    json(res, 404, { error: "Not found." });
+  } catch (err) {
+    const status = err.status || 500;
+    json(res, status, { error: err.message || "Unexpected server error." });
+  }
+});
+
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`SSLgenro API listening on ${PORT} (ACME ${ACME_MODE})`);
+});
