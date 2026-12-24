@@ -7,7 +7,9 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { mkdir, readFile, writeFile, unlink, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
-const PREFIX = "sslgenro";
+// Vercel preview deployments share the database but must never see live records.
+const PREVIEW = process.env.VERCEL_ENV === "preview";
+const PREFIX = PREVIEW ? "sslgenro-preview" : "sslgenro";
 const DATA_DIR = join(process.cwd(), "data");
 
 const redisUrl = () => process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "";
@@ -26,7 +28,7 @@ function useRedis() {
 }
 
 function dataKey() {
-  const secret = process.env.DATA_KEY || "";
+  const secret = process.env.DATA_KEY || (PREVIEW ? `preview:${redisToken()}` : "");
   if (secret.length < 32) {
     throw unavailable("DATA_KEY is missing or shorter than 32 characters. Set it in the project's environment variables and redeploy.");
   }

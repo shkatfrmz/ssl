@@ -52,60 +52,45 @@ export default function Admin() {
   }
 
   return (
-    <section className="page">
-      <div className="container">
-        <header className="page-head">
-          <div>
-            <p className="eyebrow">Admin</p>
-            <h1>Accounts</h1>
-            <p className="lede">
-              Reset a forgotten password by email, or set a new password directly. The first account on this instance is
-              an administrator.
-            </p>
-          </div>
-        </header>
-        {error && <p className="banner warn">{error}</p>}
-        {note && <p className="banner ok">{note}</p>}
-        <div className="vault-list">
-          {users.map((account) => (
-            <article className="vault-card admin-card" key={account.id}>
-              <div>
-                <h3>{account.email}</h3>
-                <p className="field-hint">
-                  {account.name || "No name"} · {account.role === "admin" ? "Administrator" : "User"}
-                </p>
-              </div>
-              <div className="admin-reset">
-                <input
-                  type="password"
-                  placeholder="Set new password"
-                  value={passwords[account.id] || ""}
-                  onChange={(e) => setPasswords((prev) => ({ ...prev, [account.id]: e.target.value }))}
-                  autoComplete="new-password"
-                />
-                <div className="actions">
-                  <button
-                    className="ghost"
-                    type="button"
-                    disabled={busyId === account.id}
-                    onClick={() => setDirect(account)}
-                  >
-                    Set password
-                  </button>
-                  <button
-                    className="ghost"
-                    type="button"
-                    disabled={busyId === account.id}
-                    onClick={() => sendLink(account)}
-                  >
-                    Email reset link
-                  </button>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
+    <div className="container page">
+      <div className="stack page-intro">
+        <h1>Accounts</h1>
+        <p className="lede">Help someone who’s locked out: email them a reset link, or set a new password yourself.</p>
       </div>
-    </section>
+      {error && <p className="banner warn" role="alert">{error}</p>}
+      {note && <p className="banner ok" role="status">{note}</p>}
+      <div className="panel accounts">
+        {users.map((account) => (
+          <div className="account" key={account.id}>
+            <div>
+              <h2 className="tiny">{account.email}</h2>
+              <p className="hint">
+                {account.name || "No name"} · {account.role === "admin" ? "Administrator" : "Member"}
+              </p>
+            </div>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                setDirect(account);
+              }}
+            >
+              <label className="sr-only" htmlFor={`pw-${account.id}`}>New password for {account.email}</label>
+              <input
+                id={`pw-${account.id}`}
+                type="password"
+                placeholder="New password"
+                value={passwords[account.id] || ""}
+                onChange={(e) => setPasswords((prev) => ({ ...prev, [account.id]: e.target.value }))}
+                autoComplete="new-password"
+              />
+              <button className="btn quiet" type="submit" disabled={busyId === account.id}>Set password</button>
+              <button className="btn quiet" type="button" disabled={busyId === account.id} onClick={() => sendLink(account)}>
+                Email reset link
+              </button>
+            </form>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

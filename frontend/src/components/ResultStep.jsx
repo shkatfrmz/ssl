@@ -1,26 +1,20 @@
-function download(filename, content) {
-  const blob = new Blob([content], { type: "text/plain" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+import Shield from "./Shield.jsx";
+import { download, formatDate } from "../util.js";
 
-function Area({ title, value, filename, hint }) {
+function File({ title, hint, value, filename, primary }) {
   return (
-    <div className="pem-block">
-      <div className="copy-label">
-        <div>
-          <h3>{title}</h3>
-          {hint && <p className="field-hint">{hint}</p>}
-        </div>
-        <button type="button" className="ghost" onClick={() => download(filename, value)}>
-          Download
-        </button>
+    <div className="file">
+      <div>
+        <h3>{title}</h3>
+        <p className="hint">{hint}</p>
       </div>
-      <textarea readOnly value={value} spellCheck="false" />
+      <button type="button" className={primary ? "btn primary" : "btn quiet"} onClick={() => download(filename, value)}>
+        Download
+      </button>
+      <details>
+        <summary>Show text</summary>
+        <textarea readOnly value={value} spellCheck="false" aria-label={title} />
+      </details>
     </div>
   );
 }
@@ -30,37 +24,32 @@ export default function ResultStep({ order, onReset }) {
   const slug = (order.domains[0] || "certificate").replace(/^\*\./, "").replace(/[^a-z0-9.-]/gi, "-");
 
   return (
-    <div>
-      <header className="panel-head">
-        <p className="eyebrow success-label">Issued</p>
-        <h2>Certificate ready for {order.domains.join(", ")}</h2>
-        <p>
-          {cert.notAfter ? `Valid until ${cert.notAfter}. ` : ""}
-          Install the leaf and private key on your edge. Keep the key secret.
-        </p>
-      </header>
+    <div className="stack">
+      <div className="result-head">
+        <Shield size={72} />
+        <div className="stack tight">
+          <h2 className="small">{order.domains.join(", ")} is ready</h2>
+          <p className="muted">
+            {cert.notAfter ? `Valid until ${formatDate(cert.notAfter)}. ` : ""}A copy is in <a href="#vault">your vault</a>.
+          </p>
+        </div>
+      </div>
 
       {order.demo && (
-        <p className="banner warn">
-          This is a preview bundle and will not be trusted by browsers. Repeat with a domain you control for a real
-          Let's Encrypt certificate.
+        <p className="banner note">
+          This is a sample, so browsers won’t trust it. Repeat with a domain you control for a real certificate.
         </p>
       )}
 
-      <Area title="Certificate" hint="domain.crt" value={cert.certificate} filename={`${slug}.crt`} />
-      <Area
-        title="CA bundle"
-        hint="intermediate"
-        value={cert.intermediate || cert.chain}
-        filename={`${slug}.ca-bundle`}
-      />
-      <Area title="Private key" hint="PKCS#8" value={cert.privateKey} filename={`${slug}.key`} />
-      <Area title="Full chain" hint="leaf + intermediate" value={cert.chain} filename={`${slug}-fullchain.pem`} />
+      <div className="files">
+        <File title="Full chain" hint="What most web servers ask for" value={cert.chain} filename={`${slug}-fullchain.pem`} primary />
+        <File title="Private key" hint="Keep this secret" value={cert.privateKey} filename={`${slug}.key`} primary />
+        <File title="Certificate only" hint="For hosting panels with separate boxes" value={cert.certificate} filename={`${slug}.crt`} />
+        <File title="CA bundle" hint="The other half, for the same panels" value={cert.intermediate || cert.chain} filename={`${slug}.ca-bundle`} />
+      </div>
 
       <div className="actions">
-        <button className="primary-btn" type="button" onClick={onReset}>
-          Issue another certificate
-        </button>
+        <button className="btn outline" type="button" onClick={onReset}>New certificate</button>
       </div>
     </div>
   );

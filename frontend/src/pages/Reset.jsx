@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { resetPassword, setToken } from "../api.js";
 import { useAuth } from "../AuthContext.jsx";
+import AuthPanel from "../components/AuthPanel.jsx";
 
 export default function Reset({ token, onDone }) {
   const { refreshUser } = useAuth();
@@ -30,42 +31,39 @@ export default function Reset({ token, onDone }) {
   }
 
   return (
-    <section className="hero">
-      <div className="container auth-layout">
-        <aside className="pitch">
-          <p className="eyebrow">Password reset</p>
-          <h1>Choose a new password.</h1>
-          <p className="lede">This link works once and expires after one hour.</p>
-        </aside>
-        <div className="panel auth-panel">
+    <AuthPanel title="Choose a new password" intro="This link works once and expires after one hour.">
           <form onSubmit={onSubmit}>
-            <label htmlFor="newPassword">New password</label>
+            <div className="field">
+<label htmlFor="newPassword">New password</label>
             <input
               id="newPassword"
               type="password"
+              autoComplete="new-password"
               required
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="At least 8 characters"
             />
-            <label htmlFor="confirmPassword">Confirm password</label>
+</div>
+            <div className="field">
+<label htmlFor="confirmPassword">Confirm password</label>
             <input
               id="confirmPassword"
               type="password"
+              autoComplete="new-password"
               required
               minLength={8}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               placeholder="Repeat the new password"
             />
-            {error && <p className="banner warn">{error}</p>}
-            <button className="primary-btn" type="submit" disabled={busy}>
+</div>
+            {error && <p className="banner warn" role="alert">{error}</p>}
+            <button className="btn primary" type="submit" disabled={busy}>
               Save password
             </button>
           </form>
-        </div>
-      </div>
-    </section>
+    </AuthPanel>
   );
 }

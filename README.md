@@ -58,4 +58,6 @@ Forgot password emails a one-hour `#reset?token=` link. Platform SMTP can be set
    - `APP_ORIGIN`: the site address, such as `https://your-project.vercel.app`. Used in password reset links.
 4. Create your own account straight away. The first account becomes the administrator.
 
+Preview deployments keep separate records under their own prefix and use Let's Encrypt's staging service, so their certificates are not trusted by browsers. Connect Redis to the Preview environment to use them.
+
 Without Redis settings the API keeps using JSON files in `backend/data`, as before. Run the tests with `npm test`.

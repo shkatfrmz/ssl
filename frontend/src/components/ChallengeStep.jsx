@@ -22,7 +22,7 @@ function CopyField({ label, value }) {
     <div className="copy-field">
       <div className="copy-label">
         <span>{label}</span>
-        <button type="button" className="ghost" onClick={copy}>
+        <button type="button" className="btn quiet" onClick={copy}>
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -35,100 +35,65 @@ export default function ChallengeStep({ order, busy, checkNote, onCheck, onIssue
   const dns = order.verificationType === "dns";
 
   return (
-    <div>
-      <header className="panel-head">
-        <p className="eyebrow">{dns ? "DNS-01" : "HTTP-01"}</p>
-        <h2>Prove control of {order.domains.join(", ")}</h2>
-        <p>
+    <div className="stack">
+      <div className="stack tight">
+        <h2 className="small">Prove {order.domains.join(", ")} is yours</h2>
+        <p className="muted">
           {dns
-            ? "Create the TXT records at your DNS provider, wait for propagation, then run the self-test."
-            : "Publish the challenge files on each hostname so Let's Encrypt can fetch them over HTTP."}
+            ? "Add the TXT record below at your domain provider, wait a few minutes, then check it."
+            : "Add the file below to your site so Let’s Encrypt can open it over plain http."}
         </p>
-      </header>
+      </div>
 
       {order.demo && (
-        <p className="banner warn">
-          Preview order: example.com cannot be validated by Let's Encrypt. Continue to see a sample download screen.
+        <p className="banner note">
+          This is a practice run for example.com, so there’s nothing to upload. Continue to see a sample certificate.
         </p>
       )}
-
       {order.autoPublished && (
         <p className="banner ok">
-          Cloudflare published the TXT records from Settings. Wait a minute, then self-test. They are removed after issue.
+          Cloudflare has added the records for you. Wait a minute, then check. We remove them once it’s issued.
         </p>
       )}
       {order.autoPublishError && (
-        <p className="banner warn">Automatic DNS publish failed: {order.autoPublishError}. Add the TXT records below manually.</p>
+        <p className="banner warn">Cloudflare couldn’t add the records: {order.autoPublishError}. Add them yourself below.</p>
       )}
 
-      <ol className="guide-list">
-        {dns ? (
-          <>
-            <li>Add a TXT record for each hostname in the table.</li>
-            <li>
-              Name is <code>_acme-challenge</code> (some panels want the FQDN).
-            </li>
-            <li>Paste the value exactly. TTL can stay at the default.</li>
-            <li>Wait a few minutes, then self-test and issue.</li>
-          </>
-        ) : (
-          <>
-            <li>
-              Create <code>/.well-known/acme-challenge/</code> in the site root.
-            </li>
-            <li>Upload a file named after the token, body equal to the key authorization.</li>
-            <li>Open the public URL. You should see a single line of text, not HTML.</li>
-            <li>Self-test, then issue the certificate.</li>
-          </>
-        )}
-      </ol>
-
       {order.challenges.map((challenge) => (
-        <article className="challenge-card" key={`${challenge.domain}-${challenge.token}`}>
+        <section className="challenge" key={`${challenge.domain}-${challenge.token}`}>
           <h3>{challenge.domain}</h3>
-          {!dns ? (
+          {dns ? (
             <>
-              <CopyField label="File name" value={challenge.token} />
-              <CopyField label="File contents" value={challenge.keyAuthorization} />
-              <CopyField label="Must be reachable at" value={challenge.fileUrl} />
+              <CopyField label="Record type" value="TXT" />
+              <CopyField label="Name" value={challenge.recordName} />
+              <CopyField label="Value" value={challenge.recordValue} />
+              <p className="hint">Some providers add your domain to the name for you. If so, enter only the first part.</p>
             </>
           ) : (
             <>
-              <table className="dns-table">
-                <thead>
-                  <tr>
-                    <th>Type</th>
-                    <th>Name</th>
-                    <th>Value</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>TXT</td>
-                    <td>{challenge.recordName}</td>
-                    <td>{challenge.recordValue}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <CopyField label="Record name" value={challenge.recordName} />
-              <CopyField label="TXT value" value={challenge.recordValue} />
+              <CopyField label="Folder" value="/.well-known/acme-challenge/" />
+              <CopyField label="File name, with no extension" value={challenge.token} />
+              <CopyField label="File contents" value={challenge.keyAuthorization} />
+              <p className="hint">
+                When it’s in place,{" "}
+                <a href={challenge.fileUrl} target="_blank" rel="noreferrer">this address</a> should show one line of
+                text.
+              </p>
             </>
           )}
-        </article>
+        </section>
       ))}
 
-      {checkNote && <p className="banner ok">{checkNote}</p>}
+      {checkNote && <p className="banner ok" role="status">{checkNote}</p>}
 
       <div className="actions">
-        <button className="primary-btn" type="button" onClick={onCheck} disabled={Boolean(busy)}>
-          {dns ? "Check DNS" : "Run self-test"}
+        <button className={checkNote ? "btn quiet" : "btn primary"} type="button" onClick={onCheck} disabled={Boolean(busy)}>
+          {dns ? "Check the record" : "Check the file"}
         </button>
-        <button className="secondary-btn" type="button" onClick={onIssue} disabled={Boolean(busy)}>
+        <button className={checkNote ? "btn primary" : "btn quiet"} type="button" onClick={onIssue} disabled={Boolean(busy)}>
           Issue certificate
         </button>
-        <button className="text-link" type="button" onClick={onReset}>
-          Cancel order
-        </button>
+        <button className="text-link" type="button" onClick={onReset} disabled={Boolean(busy)}>Cancel</button>
       </div>
     </div>
   );

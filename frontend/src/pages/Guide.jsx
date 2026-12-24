@@ -1,40 +1,78 @@
-export default function Guide({ onStart }) {
+import Shield from "../components/Shield.jsx";
+
+const QUESTIONS = [
+  ["Is it a real Let’s Encrypt certificate?", "Yes. SSLgenro uses their live service. Only example.com gives a sample, so you can try every step without a domain."],
+  ["Does Let’s Encrypt connect to SSLgenro?", "No. They check your domain directly, so the file or DNS record has to be on hosting you control."],
+  ["Can I get a wildcard?", "Yes. Enter *.yourshop.com, usually with yourshop.com as well. Wildcards always need a DNS record."],
+  ["Where is my private key kept?", "In your vault, so you can download it again. Treat it as a secret, and delete the certificate if you no longer need it."],
+  ["Can it renew by itself?", "Yes, if your domain is on Cloudflare and you add an API token in Settings."],
+  ["Why did my file check fail?", "Often a redirect that drops the path, a CDN page in the way, or the plain and www addresses pointing to different servers."],
+  ["What if I forget my password?", "Choose Forgot password when you sign in. If email isn’t set up on this site, ask the administrator to set a new one."],
+];
+
+export default function Guide() {
   return (
-    <section className="page">
-      <div className="container narrow">
-        <p className="eyebrow">Operations</p>
-        <h1>How issuance works</h1>
-        <p className="lede">
-          SSLgenro is a control plane in front of the Let's Encrypt ACME v2 API. You prove control of a domain; we
-          finalize a CSR and return PEM files. Nothing is installed on your origin automatically.
-        </p>
-        <ol className="guide-list numbered">
-          <li>
-            <strong>Open an order.</strong> Hostnames plus a real contact email become a Let's Encrypt account and
-            ACME order.
-          </li>
-          <li>
-            <strong>HTTP-01.</strong> Serve a token at
-            <code> http://host/.well-known/acme-challenge/&lt;token&gt;</code>.
-          </li>
-          <li>
-            <strong>DNS-01.</strong> Publish <code>_acme-challenge.host</code> TXT. Required for wildcards.
-          </li>
-          <li>
-            <strong>Self-test.</strong> SSLgenro fetches the file or TXT before asking Let's Encrypt, to avoid burning
-            validation attempts.
-          </li>
-          <li>
-            <strong>Issue.</strong> Let's Encrypt validates from multiple networks, then signs a 90-day certificate.
-          </li>
-        </ol>
-        <p className="lede">
-          Production rate limits apply. If Let's Encrypt reports it is busy, wait a few minutes and retry.
-        </p>
-        <button className="primary-btn" type="button" onClick={onStart}>
-          Open the issuance desk
-        </button>
-      </div>
-    </section>
+    <>
+      <section className="band white">
+        <div className="container">
+          <div className="stack page-intro">
+            <h1>How it works</h1>
+            <p className="lede">
+              Let’s Encrypt only signs a certificate once you’ve shown that you control the domain. Here’s what you’ll
+              do.
+            </p>
+          </div>
+          <ol className="walkthrough">
+            <li className="split">
+              <div className="stack tight">
+                <h2>1. Name your site</h2>
+                <p>
+                  Type the addresses you want to protect and a contact email. A wildcard such as *.yourshop.com covers
+                  its subdomains.
+                </p>
+              </div>
+              <img className="rounded" src="/images/laptop-tunnel-server.webp" width="1152" height="864" alt="" />
+            </li>
+            <li className="split flip">
+              <div className="stack tight">
+                <h2>2. Prove it’s yours</h2>
+                <p>
+                  Add a file to your site, or a DNS record at your domain provider. Check it here first, so you don’t
+                  use up Let’s Encrypt attempts.
+                </p>
+                <code className="code-block">http://yourshop.com/.well-known/acme-challenge/token</code>
+              </div>
+              <img className="rounded key" src="/images/lock-and-key.webp" width="864" height="1152" loading="lazy" alt="" />
+            </li>
+            <li className="split">
+              <div className="stack tight">
+                <h2>3. Download and install</h2>
+                <p>
+                  You get the certificate, full chain and private key. Add them in your hosting panel or web server.
+                  Keep the key secret.
+                </p>
+              </div>
+              <img className="rounded" src="/images/glass-shield.webp" width="1024" height="1024" loading="lazy" alt="" />
+            </li>
+          </ol>
+        </div>
+      </section>
+      <section className="band" id="questions">
+        <div className="container questions">
+          <div className="stack">
+            <h2>Questions people ask</h2>
+            <Shield size={110} />
+          </div>
+          <div>
+            {QUESTIONS.map(([q, a], i) => (
+              <details key={q} open={i === 0}>
+                <summary>{q}</summary>
+                <p>{a}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+    </>
   );
 }

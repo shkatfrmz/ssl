@@ -33,7 +33,9 @@ import { clientIp, limit } from "./limits.js";
 import { runMaintenance, renewCertificate } from "./renew.js";
 import { publishChallenges, cleanupChallenges, verifyCloudflare } from "./dns.js";
 
-export const ACME_MODE = process.env.ACME_MODE === "staging" ? "staging" : "live";
+// Previews always use the staging directory, so testing cannot use up live limits.
+export const ACME_MODE =
+  process.env.ACME_MODE === "staging" || process.env.VERCEL_ENV === "preview" ? "staging" : "live";
 const MAX_BODY = 1_000_000;
 
 function json(res, status, body, extraHeaders = {}) {

@@ -1,22 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { deleteCert, getCert, listCerts, renewCert, revokeCert } from "../api.js";
+import Shield from "../components/Shield.jsx";
+import { daysUntil, download, formatDate } from "../util.js";
 
-function download(filename, content) {
-  const blob = new Blob([content], { type: "text/plain" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+const EXPIRY_WARNING_DAYS = 14;
+
+function statusOf(cert) {
+  const days = daysUntil(cert.notAfter);
+  if (cert.status === "revoked") return ["Revoked", "bad"];
+  if (cert.status === "replaced") return ["Replaced", "off"];
+  if (days !== null && days <= 0) return ["Expired", "bad"];
+  if (days !== null && days <= EXPIRY_WARNING_DAYS) return ["Expires soon", "soon"];
+  return ["Active", "good"];
 }
 
-export default function Vault({ onIssue }) {
+export default function Vault({ user }) {
   const [certs, setCerts] = useState([]);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [openId, setOpenId] = useState("");
   const [detail, setDetail] = useState(null);
+  const [loaded, setLoaded] = useState(false);
+  const detailRef = useRef(null);
+  const cloudflare = Boolean(user?.dns?.configured);
 
   async function refresh() {
     const data = await listCerts();
@@ -24,8 +30,14 @@ export default function Vault({ onIssue }) {
   }
 
   useEffect(() => {
-    refresh().catch((err) => setError(err.message));
+    refresh()
+      .catch((err) => setError(err.message))
+      .finally(() => setLoaded(true));
   }, []);
+
+  useEffect(() => {
+    if (openId) detailRef.current?.scrollIntoView({ block: "nearest" });
+  }, [openId]);
 
   async function onOpen(id) {
     setError("");
@@ -42,7 +54,7 @@ export default function Vault({ onIssue }) {
   }
 
   async function onRevoke(id) {
-    if (!window.confirm("Revoke this certificate with Let's Encrypt? Browsers will stop trusting it.")) return;
+    if (!window.confirm("Revoke this certificate? Browsers will stop trusting it, and this can’t be undone.")) return;
     setError("");
     setBusyId(id);
     try {
@@ -60,7 +72,7 @@ export default function Vault({ onIssue }) {
   }
 
   async function onRenew(id) {
-    if (!window.confirm("Renew now? DNS-01 needs a Cloudflare token in Settings so TXT records are published automatically.")) return;
+    if (!window.confirm("Renew this certificate now? It takes a minute or two.")) return;
     setError("");
     setBusyId(id);
     try {
@@ -76,7 +88,7 @@ export default function Vault({ onIssue }) {
   }
 
   async function onDelete(id) {
-    if (!window.confirm("Delete this certificate from your vault? Active certs are revoked first when possible.")) return;
+    if (!window.confirm("Delete this certificate from your vault? If it’s still active, it is revoked too, and browsers will stop trusting it.")) return;
     setError("");
     setBusyId(id);
     try {
@@ -93,103 +105,126 @@ export default function Vault({ onIssue }) {
     }
   }
 
+  const expiring = certs.filter((cert) => {
+    const days = daysUntil(cert.notAfter);
+    return (
+      cert.status === "active" && !cert.demo && days !== null && days > 0 && days <= EXPIRY_WARNING_DAYS &&
+      !(cert.autoRenew && cloudflare)
+    );
+  });
+
+  function noteFor(cert) {
+    if (cert.renewError) return `Renewal failed: ${cert.renewError}`;
+    if (cert.revokedAt) return `Revoked ${formatDate(cert.revokedAt)}`;
+    if (cert.demo) return "Sample, not trusted by browsers";
+    if (cert.status === "active" && cert.autoRenew && cloudflare) return "Renews automatically";
+    if (cert.status === "active" && cert.reminder) return "Reminder on";
+    return "";
+  }
+
   return (
-    <section className="page">
-      <div className="container">
-        <header className="page-head">
-          <div>
-            <p className="eyebrow">Vault</p>
-            <h1>Your issued certificates</h1>
-            <p className="lede">Download PEMs, revoke with Let's Encrypt, or remove the record from SSLgenro.</p>
-          </div>
-          <button className="primary-btn" type="button" onClick={onIssue}>
-            Issue new
-          </button>
-        </header>
+    <div className="container page">
+      <div className="page-head">
+        <div className="title-shield">
+          <Shield size={64} mark="lock" />
+          <h1>Your vault</h1>
+        </div>
+        <a className="btn primary" href="#new">New certificate</a>
+      </div>
 
-        {error && <p className="banner warn">{error}</p>}
+      {error && <p className="banner warn" role="alert">{error}</p>}
+      {expiring.map((cert) => (
+        <div className="banner soon" key={cert.id}>
+          <p>
+            <strong>
+              {cert.domains.join(", ")} expires in {daysUntil(cert.notAfter)}{" "}
+              {daysUntil(cert.notAfter) === 1 ? "day" : "days"}.
+            </strong>{" "}
+            It won’t renew by itself, so request a new one.
+          </p>
+          <a className="btn quiet" href="#new">Replace it</a>
+        </div>
+      ))}
 
-        {!certs.length && (
-          <div className="panel empty-vault">
-            <h2>No certificates yet</h2>
-            <p className="lede">Issue your first certificate to populate this vault.</p>
-            <button className="primary-btn" type="button" onClick={onIssue}>
-              Start issuance
+      {!loaded && <p className="muted" role="status">Loading…</p>}
+      {loaded && !certs.length && !error && (
+        <div className="panel empty">
+          <h2 className="small">No certificates yet</h2>
+          <p className="muted">Your certificates and keys will be kept here once you’ve requested one.</p>
+          <a className="btn primary" href="#new">Get your first certificate</a>
+        </div>
+      )}
+
+      {certs.length > 0 && (
+        <div className="table-wrap" tabIndex={0} role="region" aria-label="Your certificates">
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Website</th>
+                <th scope="col">Status</th>
+                <th scope="col">Expires</th>
+                <th scope="col"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {certs.map((cert) => {
+                const [label, tone] = statusOf(cert);
+                const busy = busyId === cert.id;
+                return (
+                  <tr key={cert.id}>
+                    <th scope="row">
+                      {cert.domains.join(", ")}
+                      <span className="hint">{noteFor(cert)}</span>
+                    </th>
+                    <td><span className={`tag ${tone}`}>{label}</span></td>
+                    <td className="nowrap">{cert.status === "revoked" ? "No longer valid" : formatDate(cert.notAfter)}</td>
+                    <td>
+                      <div className="row-actions">
+                        <button className="btn quiet" type="button" disabled={busy} onClick={() => onOpen(cert.id)}>Open</button>
+                        {cert.status === "active" && (cloudflare || cert.demo) && (
+                          <button className="btn quiet" type="button" disabled={busy} onClick={() => onRenew(cert.id)}>Renew</button>
+                        )}
+                        {cert.status === "active" && (
+                          <button className="btn danger" type="button" disabled={busy} onClick={() => onRevoke(cert.id)}>Revoke</button>
+                        )}
+                        <button className="btn danger" type="button" disabled={busy} onClick={() => onDelete(cert.id)}>Delete</button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {detail && (
+        <section className="panel stack" ref={detailRef} aria-label="Certificate files">
+          <h2 className="small">{detail.domains.join(", ")}</h2>
+          <div className="actions">
+            <button className="btn primary" type="button" onClick={() => download(`${detail.domains[0]}-fullchain.pem`, detail.chain || "")}>
+              Download full chain
+            </button>
+            <button className="btn primary" type="button" onClick={() => download(`${detail.domains[0]}.key`, detail.privateKey || "")}>
+              Download private key
+            </button>
+            <button className="btn quiet" type="button" onClick={() => download(`${detail.domains[0]}.crt`, detail.certificate || "")}>
+              Download certificate only
+            </button>
+            <button
+              className="text-link"
+              type="button"
+              onClick={() => {
+                setDetail(null);
+                setOpenId("");
+              }}
+            >
+              Close
             </button>
           </div>
-        )}
-
-        <div className="vault-list">
-          {certs.map((cert) => (
-            <article className="vault-card" key={cert.id}>
-              <div>
-                <h3>{cert.domains.join(", ")}</h3>
-                <p className="field-hint">
-                  {cert.status === "revoked" ? "Revoked" : cert.status === "replaced" ? "Replaced" : "Active"}
-                  {cert.demo ? " · preview" : ""}
-                  {cert.autoRenew ? " · auto-renew" : ""}
-                  {cert.notAfter ? ` · until ${cert.notAfter}` : ""}
-                  {cert.renewError ? ` · renew error: ${cert.renewError}` : ""}
-                </p>
-              </div>
-              <div className="actions">
-                <button className="ghost" type="button" disabled={busyId === cert.id} onClick={() => onOpen(cert.id)}>
-                  Open
-                </button>
-                {cert.status === "active" && (
-                  <button className="ghost" type="button" disabled={busyId === cert.id} onClick={() => onRenew(cert.id)}>
-                    Renew
-                  </button>
-                )}
-                {cert.status === "active" && (
-                  <button className="ghost danger" type="button" disabled={busyId === cert.id} onClick={() => onRevoke(cert.id)}>
-                    Revoke
-                  </button>
-                )}
-                <button className="ghost danger" type="button" disabled={busyId === cert.id} onClick={() => onDelete(cert.id)}>
-                  Delete
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
-
-        {detail && (
-          <div className="panel vault-detail">
-            <header className="panel-head">
-              <h2>{detail.domains.join(", ")}</h2>
-              <p>
-                Status: {detail.status}
-                {detail.revokedAt ? ` · revoked ${detail.revokedAt}` : ""}
-              </p>
-            </header>
-            <div className="actions">
-              <button
-                className="secondary-btn"
-                type="button"
-                onClick={() => download(`${detail.domains[0]}.crt`, detail.certificate || "")}
-              >
-                Download certificate
-              </button>
-              <button
-                className="secondary-btn"
-                type="button"
-                onClick={() => download(`${detail.domains[0]}.key`, detail.privateKey || "")}
-              >
-                Download private key
-              </button>
-              <button
-                className="secondary-btn"
-                type="button"
-                onClick={() => download(`${detail.domains[0]}-fullchain.pem`, detail.chain || "")}
-              >
-                Download full chain
-              </button>
-            </div>
-            <textarea readOnly value={detail.certificate || ""} spellCheck="false" />
-          </div>
-        )}
-      </div>
-    </section>
+          <textarea readOnly value={detail.certificate || ""} spellCheck="false" aria-label="Certificate text" />
+        </section>
+      )}
+    </div>
   );
 }

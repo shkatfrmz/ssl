@@ -1,11 +1,12 @@
 import { useState } from "react";
+import Shield from "../components/Shield.jsx";
 import { useAuth } from "../AuthContext.jsx";
 import { changePassword, saveSettings, setToken, testDns, testMail } from "../api.js";
 
 const SMTP_PRESETS = {
   gmail: { host: "smtp.gmail.com", port: 587, hint: "Use a Gmail app password, not your normal login." },
-  o365: { host: "smtp.office365.com", port: 587, hint: "Office 365 / Exchange Online SMTP AUTH must be enabled." },
-  custom: { host: "", port: 587, hint: "Private Postfix, Mailcow, or any submission host." },
+  o365: { host: "smtp.office365.com", port: 587, hint: "SMTP AUTH has to be turned on for the mailbox." },
+  custom: { host: "", port: 587, hint: "Any mail server that accepts SMTP, such as Postfix or Mailcow." },
 };
 
 export default function Settings() {
@@ -91,7 +92,7 @@ export default function Settings() {
     setBusy("mail");
     try {
       await persist();
-      setMailNote("Email settings saved. Passwords are stored on the server and not shown again.");
+      setMailNote("Saved. Send a test to make sure it works.");
     } catch (err) {
       setMailError(err.message);
     } finally {
@@ -106,7 +107,7 @@ export default function Settings() {
     setBusy("dns");
     try {
       await persist({ dnsProvider: "cloudflare" });
-      setDnsNote("Cloudflare token saved. Auto-renew can publish TXT records without a second manual step.");
+      setDnsNote("Saved. Certificates set to renew will now do so on their own.");
     } catch (err) {
       setDnsError(err.message);
     } finally {
@@ -161,231 +162,213 @@ export default function Settings() {
 
   const presetMeta = SMTP_PRESETS[form.preset] || SMTP_PRESETS.custom;
 
+  const onSavePassword = async (event) => {
+    event.preventDefault();
+    setPassError("");
+    setPassNote("");
+    if (nextPassword !== confirmPassword) {
+      setPassError("Passwords do not match.");
+      return;
+    }
+    setBusy("password");
+    try {
+      const data = await changePassword({ currentPassword, password: nextPassword });
+      if (data.token) setToken(data.token);
+      setCurrentPassword("");
+      setNextPassword("");
+      setConfirmPassword("");
+      setPassNote("Password changed. You’ve been signed out everywhere else.");
+    } catch (err) {
+      setPassError(err.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
   return (
-    <section className="page">
-      <div className="container settings-layout">
-        <header className="page-head">
-          <div>
-            <p className="eyebrow">Settings</p>
-            <h1>Email and Cloudflare</h1>
-            <p className="lede">
-              Connect a mailbox to send issued PEMs and expiry notices. Connect Cloudflare so SSLgenro can publish DNS
-              TXT records on renew without asking you to paste them again.
-            </p>
-          </div>
-        </header>
+    <div className="container page">
+      <h1>Settings</h1>
 
-        <form
-          className="panel settings-panel"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            setPassError("");
-            setPassNote("");
-            if (nextPassword !== confirmPassword) {
-              setPassError("Passwords do not match.");
-              return;
-            }
-            setBusy("password");
-            try {
-              const data = await changePassword({ currentPassword, password: nextPassword });
-              if (data.token) setToken(data.token);
-              setCurrentPassword("");
-              setNextPassword("");
-              setConfirmPassword("");
-              setPassNote("Password updated. Other sessions were signed out.");
-            } catch (err) {
-              setPassError(err.message);
-            } finally {
-              setBusy("");
-            }
-          }}
-        >
-          <header className="panel-head">
-            <p className="eyebrow">Account</p>
-            <h2>Change password</h2>
-            <p>Use this when you still know the current password. Forgot it? Use Sign in, then Forgot password.</p>
-          </header>
-          <label htmlFor="currentPassword">Current password</label>
-          <input
-            id="currentPassword"
-            type="password"
-            required
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            autoComplete="current-password"
-          />
-          <label htmlFor="nextPassword">New password</label>
-          <input
-            id="nextPassword"
-            type="password"
-            required
-            minLength={8}
-            value={nextPassword}
-            onChange={(e) => setNextPassword(e.target.value)}
-            autoComplete="new-password"
-            placeholder="At least 8 characters"
-          />
-          <label htmlFor="confirmPassword">Confirm new password</label>
-          <input
-            id="confirmPassword"
-            type="password"
-            required
-            minLength={8}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            autoComplete="new-password"
-          />
-          {passError && <p className="banner warn">{passError}</p>}
-          {passNote && <p className="banner ok">{passNote}</p>}
+      <section className="panel setting">
+        <div className="stack tight">
+          <Shield size={52} mark="list" />
+          <h2 className="small">Email</h2>
+          <p className="muted">
+            Sends your reminders and new certificates.
+            {user?.role === "admin" && " As administrator, your mailbox also sends password resets for everyone."}
+          </p>
+          <p className="hint">{smtp.configured ? "Connected." : "Not connected, so no email is sent yet."}</p>
+        </div>
+        <form onSubmit={onSaveMail}>
+          <div className="field">
+            <label htmlFor="displayName">Your name</label>
+            <input id="displayName" type="text" autoComplete="name" value={form.name} onChange={(e) => update("name", e.target.value)} />
+          </div>
+          <fieldset>
+            <legend>Email provider</legend>
+            <div className="choices">
+              {Object.keys(SMTP_PRESETS).map((key) => (
+                <label className="choice" key={key}>
+                  <input type="radio" name="preset" checked={form.preset === key} onChange={() => applyPreset(key)} />
+                  <strong>{key === "o365" ? "Office 365" : key === "gmail" ? "Gmail" : "Other"}</strong>
+                </label>
+              ))}
+            </div>
+            <p className="hint">{presetMeta.hint}</p>
+          </fieldset>
+          <div className="pair">
+            <div className="field">
+              <label htmlFor="smtpHost">Mail server</label>
+              <input id="smtpHost" type="text" value={form.host} onChange={(e) => update("host", e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="smtpPort">Port</label>
+              <input id="smtpPort" type="text" inputMode="numeric" value={form.port} onChange={(e) => update("port", e.target.value)} />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="smtpUser">Username</label>
+            <input
+              id="smtpUser"
+              type="text"
+              autoComplete="off"
+              placeholder="you@yourshop.com"
+              value={form.username}
+              onChange={(e) => update("username", e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="smtpPass">App password</label>
+            <input
+              id="smtpPass"
+              type="password"
+              autoComplete="new-password"
+              placeholder={smtp.configured ? "Saved. Leave blank to keep it" : "Required for Gmail and Office 365"}
+              value={form.password}
+              onChange={(e) => update("password", e.target.value)}
+            />
+          </div>
+          <div className="pair even">
+            <div className="field">
+              <label htmlFor="fromEmail">From address</label>
+              <input
+                id="fromEmail"
+                type="email"
+                placeholder="you@yourshop.com"
+                value={form.fromEmail}
+                onChange={(e) => update("fromEmail", e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="fromName">From name</label>
+              <input id="fromName" type="text" value={form.fromName} onChange={(e) => update("fromName", e.target.value)} />
+            </div>
+          </div>
+          <div className="checks">
+            <label className="check">
+              <input type="checkbox" checked={form.onIssue} onChange={(e) => update("onIssue", e.target.checked)} />
+              <span>Email me the files when a certificate is issued<span className="hint">This includes the private key.</span></span>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={form.onExpiry} onChange={(e) => update("onExpiry", e.target.checked)} />
+              <span>Email me about 7 days before one expires</span>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={form.onRenew} onChange={(e) => update("onRenew", e.target.checked)} />
+              <span>Email me the new files after a renewal<span className="hint">This includes the private key.</span></span>
+            </label>
+          </div>
+          <div className="field">
+            <label htmlFor="extraRecipients">Also send to</label>
+            <input
+              id="extraRecipients"
+              type="text"
+              placeholder="it@yourshop.com, owner@yourshop.com"
+              value={form.extraRecipients}
+              onChange={(e) => update("extraRecipients", e.target.value)}
+            />
+          </div>
+          {mailError && <p className="banner warn" role="alert">{mailError}</p>}
+          {mailNote && <p className="banner ok" role="status">{mailNote}</p>}
           <div className="actions">
-            <button className="primary-btn" type="submit" disabled={Boolean(busy)}>
-              Update password
-            </button>
+            <button className="btn primary" type="submit" disabled={Boolean(busy)}>Save email</button>
+            <button className="btn quiet" type="button" onClick={onTestMail} disabled={Boolean(busy)}>Send a test</button>
           </div>
         </form>
+      </section>
 
-        <form className="panel settings-panel" onSubmit={onSaveMail}>
-          <header className="panel-head">
-            <p className="eyebrow">Email</p>
-            <h2>SMTP mailbox</h2>
-            <p>Gmail, Office 365, or a private Postfix host. Used only for this account.</p>
-          </header>
-
-          <label htmlFor="displayName">Display name</label>
-          <input id="displayName" type="text" value={form.name} onChange={(e) => update("name", e.target.value)} />
-
-          <label className="check-row">
-            <input type="checkbox" checked={form.onIssue} onChange={(e) => update("onIssue", e.target.checked)} />
-            <span>Email certificate files when a cert is issued</span>
-          </label>
-          <label className="check-row">
-            <input type="checkbox" checked={form.onExpiry} onChange={(e) => update("onExpiry", e.target.checked)} />
-            <span>Email about 7 days before expiry</span>
-          </label>
-          <label className="check-row">
-            <input type="checkbox" checked={form.onRenew} onChange={(e) => update("onRenew", e.target.checked)} />
-            <span>Email new PEMs after auto-renew</span>
-          </label>
-          <label htmlFor="extraRecipients">Extra recipients</label>
-          <input
-            id="extraRecipients"
-            type="text"
-            placeholder="security@company.com, noc@company.com"
-            value={form.extraRecipients}
-            onChange={(e) => update("extraRecipients", e.target.value)}
-          />
-
-          <span className="label-like">Provider</span>
-          <div className="segmented" role="radiogroup" aria-label="SMTP provider">
-            {Object.keys(SMTP_PRESETS).map((key) => (
-              <button
-                key={key}
-                type="button"
-                className={form.preset === key ? "seg active" : "seg"}
-                onClick={() => applyPreset(key)}
-              >
-                {key === "o365" ? "Office 365" : key === "gmail" ? "Gmail" : "Postfix / custom"}
-              </button>
-            ))}
+      <section className="panel setting">
+        <div className="stack tight">
+          <Shield size={52} mark="star" />
+          <h2 className="small">Cloudflare</h2>
+          <p className="muted">Lets SSLgenro add and remove DNS records, so certificates renew without you.</p>
+          <p className="hint">{dns.configured ? "Connected." : "Not connected."}</p>
+        </div>
+        <form onSubmit={onSaveDns}>
+          <div className="field">
+            <label htmlFor="cfZone">Domain (optional)</label>
+            <input id="cfZone" type="text" placeholder="yourshop.com" value={form.zone} onChange={(e) => update("zone", e.target.value)} />
           </div>
-          <p className="field-hint">{presetMeta.hint}</p>
-          <label htmlFor="smtpHost">Host</label>
-          <input id="smtpHost" type="text" value={form.host} onChange={(e) => update("host", e.target.value)} />
-          <label htmlFor="smtpPort">Port</label>
-          <input id="smtpPort" type="text" value={form.port} onChange={(e) => update("port", e.target.value)} />
-          <label htmlFor="smtpUser">Username</label>
-          <input
-            id="smtpUser"
-            type="text"
-            autoComplete="off"
-            placeholder="ops@company.com"
-            value={form.username}
-            onChange={(e) => update("username", e.target.value)}
-          />
-          <label htmlFor="fromEmail">From address</label>
-          <input
-            id="fromEmail"
-            type="email"
-            placeholder="sslgenro@company.com"
-            value={form.fromEmail}
-            onChange={(e) => update("fromEmail", e.target.value)}
-          />
-          <label htmlFor="fromName">From name</label>
-          <input id="fromName" type="text" value={form.fromName} onChange={(e) => update("fromName", e.target.value)} />
-          <label htmlFor="smtpPass">Password / app password</label>
-          <input
-            id="smtpPass"
-            type="password"
-            autoComplete="new-password"
-            placeholder={smtp.configured ? "Saved — leave blank to keep" : "Required for Gmail and Office 365"}
-            value={form.password}
-            onChange={(e) => update("password", e.target.value)}
-          />
-          <p className="field-hint">
-            {smtp.configured
-              ? "Email is connected on this account."
-              : "Not connected. Mail is skipped until you save a host and from-address."}
-          </p>
-          {mailError && <p className="banner warn">{mailError}</p>}
-          {mailNote && <p className="banner ok">{mailNote}</p>}
-          <div className="actions">
-            <button className="primary-btn" type="submit" disabled={Boolean(busy)}>
-              Save email
-            </button>
-            <button className="secondary-btn" type="button" onClick={onTestMail} disabled={Boolean(busy)}>
-              Send test email
-            </button>
+          <div className="field">
+            <label htmlFor="cfToken">API token</label>
+            <input
+              id="cfToken"
+              type="password"
+              autoComplete="new-password"
+              placeholder={dns.configured ? "Saved. Leave blank to keep it" : "Paste your token"}
+              value={form.token}
+              onChange={(e) => update("token", e.target.value)}
+            />
+            <p className="hint">Create it in Cloudflare with the Zone, DNS, Edit permission for this domain only.</p>
           </div>
-        </form>
-
-        <form className="panel settings-panel" onSubmit={onSaveDns}>
-          <header className="panel-head">
-            <p className="eyebrow">Cloudflare</p>
-            <h2>DNS API connection</h2>
-            <p>
-              Create a token with Zone:DNS:Edit. SSLgenro uses it to publish and remove <code>_acme-challenge</code> TXT
-              records so auto-renew does not need a second manual step.
-            </p>
-          </header>
-          <label htmlFor="cfZone">Zone (optional)</label>
-          <input
-            id="cfZone"
-            type="text"
-            placeholder="company.com"
-            value={form.zone}
-            onChange={(e) => update("zone", e.target.value)}
-          />
-          <label htmlFor="cfToken">API token</label>
-          <input
-            id="cfToken"
-            type="password"
-            autoComplete="new-password"
-            placeholder={dns.configured ? "Saved — leave blank to keep" : "Paste Cloudflare API token"}
-            value={form.token}
-            onChange={(e) => update("token", e.target.value)}
-          />
-          <p className="field-hint">
-            {dns.configured
-              ? "Cloudflare is connected on this account."
-              : "Not connected. DNS-01 renew will still require a manual TXT record."}
-          </p>
-          {dnsError && <p className="banner warn">{dnsError}</p>}
-          {dnsNote && <p className="banner ok">{dnsNote}</p>}
+          {dnsError && <p className="banner warn" role="alert">{dnsError}</p>}
+          {dnsNote && <p className="banner ok" role="status">{dnsNote}</p>}
           <div className="actions">
-            <button className="primary-btn" type="submit" disabled={Boolean(busy)}>
-              Save Cloudflare
-            </button>
-            <button className="secondary-btn" type="button" onClick={onTestDns} disabled={Boolean(busy)}>
-              Test connection
+            <button className="btn primary" type="submit" disabled={Boolean(busy)}>
+              {dns.configured ? "Save Cloudflare" : "Connect Cloudflare"}
             </button>
             {dns.configured && (
-              <button className="ghost danger" type="button" onClick={onDisconnectDns} disabled={Boolean(busy)}>
-                Disconnect
-              </button>
+              <>
+                <button className="btn quiet" type="button" onClick={onTestDns} disabled={Boolean(busy)}>Test connection</button>
+                <button className="btn danger" type="button" onClick={onDisconnectDns} disabled={Boolean(busy)}>Disconnect</button>
+              </>
             )}
           </div>
         </form>
-      </div>
-    </section>
+      </section>
+
+      <section className="panel setting">
+        <div className="stack tight">
+          <Shield size={52} mark="lock" />
+          <h2 className="small">Password</h2>
+          <p className="muted">Changing it signs you out everywhere else.</p>
+        </div>
+        <form onSubmit={onSavePassword}>
+          {[
+            ["currentPassword", "Current password", currentPassword, setCurrentPassword, "current-password"],
+            ["nextPassword", "New password", nextPassword, setNextPassword, "new-password"],
+            ["confirmPassword", "New password again", confirmPassword, setConfirmPassword, "new-password"],
+          ].map(([id, label, value, set, autoComplete]) => (
+            <div className="field" key={id}>
+              <label htmlFor={id}>{label}</label>
+              <input
+                id={id}
+                type="password"
+                required
+                minLength={id === "currentPassword" ? undefined : 8}
+                autoComplete={autoComplete}
+                value={value}
+                onChange={(e) => set(e.target.value)}
+              />
+            </div>
+          ))}
+          {passError && <p className="banner warn" role="alert">{passError}</p>}
+          {passNote && <p className="banner ok" role="status">{passNote}</p>}
+          <div className="actions">
+            <button className="btn primary" type="submit" disabled={Boolean(busy)}>Change password</button>
+          </div>
+        </form>
+      </section>
+    </div>
   );
 }
