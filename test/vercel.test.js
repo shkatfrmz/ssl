@@ -171,3 +171,17 @@ test("CSR is valid according to openssl", async () => {
   }
   assert.throws(() => execFileSync("openssl", ["req", "-inform", "DER", "-noout", "-verify"], { input: Buffer.from("junk"), stdio: "pipe" }));
 });
+
+test("visitor address on Vercel and behind a local proxy", async () => {
+  const { clientIp } = await import("../backend/src/limits.js");
+  const req = (remoteAddress, headers = {}) => ({ headers, socket: { remoteAddress } });
+  assert.equal(clientIp(req("10.0.0.1", { "x-real-ip": "9.9.9.9" })), "9.9.9.9");
+  delete process.env.VERCEL;
+  try {
+    assert.equal(clientIp(req("::ffff:127.0.0.1", { "x-forwarded-for": "1.1.1.1, 2.2.2.2" })), "2.2.2.2");
+    assert.equal(clientIp(req("127.0.0.1")), null);
+    assert.equal(clientIp(req("5.5.5.5", { "x-forwarded-for": "1.1.1.1" })), "5.5.5.5");
+  } finally {
+    process.env.VERCEL = "1";
+  }
+});

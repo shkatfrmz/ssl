@@ -15,13 +15,19 @@ const RULES = {
   mailUser: [10, HOUR],
 };
 
+// Returns null when the visitor's address cannot be known, which skips the
+// per-address limits; the per-account ones still apply.
 export function clientIp(req) {
   // Vercel overwrites x-real-ip, so visitors cannot forge it there.
-  const ip = process.env.VERCEL ? req.headers["x-real-ip"] : req.socket?.remoteAddress;
-  return String(ip || "unknown");
+  if (process.env.VERCEL) return String(req.headers["x-real-ip"] || "unknown");
+  const peer = String(req.socket?.remoteAddress || "").replace(/^::ffff:/, "");
+  if (peer !== "::1" && !peer.startsWith("127.")) return peer || null;
+  // Behind a proxy on the same server: the last entry is the one it added.
+  return String(req.headers["x-forwarded-for"] || "").split(",").pop().trim() || null;
 }
 
 export async function limit(rule, subject) {
+  if (subject === null) return;
   const [max, windowSec] = RULES[rule];
   const id = createHash("sha256").update(String(subject).trim().toLowerCase()).digest("hex").slice(0, 32);
   if ((await kv.hit(`${rule}:${id}`, windowSec)) > max) {
