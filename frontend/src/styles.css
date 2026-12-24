@@ -217,3 +217,10 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 20px; height: 2
   .nav { gap: 0 20px; }
   .nav .btn { margin: 4px 0; }
 }
+
+@media (max-width: 480px) {
+  .hero-badge { left: 12px; right: 12px; gap: 14px; padding: 14px 16px; }
+  .hero-badge .shield { width: 54px; height: 63px; }
+  .hero-badge > div { min-width: 0; }
+  .hero-badge strong { font-size: 18px; overflow-wrap: anywhere; }
+}

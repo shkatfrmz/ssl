@@ -66,7 +66,7 @@ export default function Auth({ initialMode = "login" }) {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@yourshop.com"
+            placeholder="you@yourdomain.com"
           />
         </div>
         {mode !== "forgot" && (

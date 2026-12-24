@@ -1,21 +1,21 @@
 import Shield from "../components/Shield.jsx";
 
 const STEPS = [
-  ["Name your site", "Enter up to ten addresses for one certificate, such as yourshop.com and www.yourshop.com."],
+  ["Name your site", "Enter up to ten addresses for one certificate, such as yourdomain.com and www.yourdomain.com."],
   ["Prove it’s yours", "Upload one small file or add one DNS record. You can test it before Let’s Encrypt checks."],
   ["Download and install", "Get the certificate, full chain and private key, ready for your host."],
 ];
 
 const AUDIENCES = [
-  ["Shop owners", "Clear the browser warning yourself, with plain instructions at each step."],
+  ["Business owners", "Clear the browser warning yourself, with plain instructions at each step."],
   ["Freelancers and agencies", "Keep every client’s certificates in one vault and see what expires next."],
   ["IT teams", "Issue wildcards over DNS, and keep every certificate and key in one place."],
 ];
 
 const KINDS = [
-  ["check", "Single name", "yourshop.com", "One address, one certificate."],
-  ["list", "Several names", "yourshop.com, www, blog", "Up to ten names on the same certificate."],
-  ["star", "Wildcard", "*.yourshop.com", "Every subdomain at that level, proved over DNS."],
+  ["check", "Single name", "yourdomain.com", "One address, one certificate."],
+  ["list", "Several names", "yourdomain.com, www, blog", "Up to ten names on the same certificate."],
+  ["star", "Wildcard", "*.yourdomain.com", "Every subdomain at that level, proved over DNS."],
 ];
 
 export default function Home({ signedIn }) {
@@ -45,7 +45,7 @@ export default function Home({ signedIn }) {
             <div className="hero-badge">
               <Shield size={74} />
               <div>
-                <strong>yourshop.com is protected</strong>
+                <strong>yourdomain.com is protected</strong>
                 <span>Signed by Let’s Encrypt. Valid for 90 days.</span>
               </div>
             </div>
@@ -62,7 +62,7 @@ export default function Home({ signedIn }) {
             width="1344"
             height="756"
             loading="lazy"
-            alt="Side by side: yourshop.com over HTTP is marked Not Secure with an open red padlock; over HTTPS it is marked Secure with a closed green padlock"
+            alt="Side by side: yourdomain.com over HTTP is marked Not Secure with an open red padlock; over HTTPS it is marked Secure with a closed green padlock"
           />
           <div className="captions">
             <p><strong>Without a certificate.</strong> Browsers warn people before they type anything.</p>

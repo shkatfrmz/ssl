@@ -205,7 +205,7 @@ export default function Settings() {
               id="smtpUser"
               type="text"
               autoComplete="off"
-              placeholder="you@yourshop.com"
+              placeholder="you@yourdomain.com"
               value={form.username}
               onChange={(e) => update("username", e.target.value)}
             />
@@ -227,7 +227,7 @@ export default function Settings() {
               <input
                 id="fromEmail"
                 type="email"
-                placeholder="you@yourshop.com"
+                placeholder="you@yourdomain.com"
                 value={form.fromEmail}
                 onChange={(e) => update("fromEmail", e.target.value)}
               />
@@ -256,7 +256,7 @@ export default function Settings() {
             <input
               id="extraRecipients"
               type="text"
-              placeholder="it@yourshop.com, owner@yourshop.com"
+              placeholder="it@yourdomain.com, owner@yourdomain.com"
               value={form.extraRecipients}
               onChange={(e) => update("extraRecipients", e.target.value)}
             />
@@ -280,7 +280,7 @@ export default function Settings() {
         <form onSubmit={onSaveDns}>
           <div className="field">
             <label htmlFor="cfZone">Domain (optional)</label>
-            <input id="cfZone" type="text" placeholder="yourshop.com" value={form.zone} onChange={(e) => update("zone", e.target.value)} />
+            <input id="cfZone" type="text" placeholder="yourdomain.com" value={form.zone} onChange={(e) => update("zone", e.target.value)} />
           </div>
           <div className="field">
             <label htmlFor="cfToken">API token</label>

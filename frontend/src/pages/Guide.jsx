@@ -3,7 +3,7 @@ import Shield from "../components/Shield.jsx";
 const QUESTIONS = [
   ["Is it a real Let’s Encrypt certificate?", "Yes. SSLgenro uses their live service. Only example.com gives a sample, so you can try every step without a domain."],
   ["Does Let’s Encrypt connect to SSLgenro?", "No. They check your domain directly, so the file or DNS record has to be on hosting you control."],
-  ["Can I get a wildcard?", "Yes. Enter *.yourshop.com, usually with yourshop.com as well. Wildcards always need a DNS record."],
+  ["Can I get a wildcard?", "Yes. Enter *.yourdomain.com, usually with yourdomain.com as well. Wildcards always need a DNS record."],
   ["Where is my private key kept?", "In your vault, so you can download it again. Treat it as a secret, and delete the certificate if you no longer need it."],
   ["Can it renew by itself?", "Not for most accounts. Your vault warns you two weeks ahead, so you can request a new one. The site’s administrator can connect Cloudflare to renew their own certificates."],
   ["Why did my file check fail?", "Often a redirect that drops the path, a CDN page in the way, or the plain and www addresses pointing to different servers."],
@@ -27,7 +27,7 @@ export default function Guide() {
               <div className="stack tight">
                 <h2>1. Name your site</h2>
                 <p>
-                  Type the addresses you want to protect and a contact email. A wildcard such as *.yourshop.com covers
+                  Type the addresses you want to protect and a contact email. A wildcard such as *.yourdomain.com covers
                   its subdomains.
                 </p>
               </div>
@@ -40,7 +40,7 @@ export default function Guide() {
                   Add a file to your site, or a DNS record at your domain provider. Check it here first, so you don’t
                   use up Let’s Encrypt attempts.
                 </p>
-                <code className="code-block">http://yourshop.com/.well-known/acme-challenge/token</code>
+                <code className="code-block">http://yourdomain.com/.well-known/acme-challenge/token</code>
               </div>
               <img className="rounded key" src="/images/lock-and-key.webp" width="864" height="1152" loading="lazy" alt="" />
             </li>

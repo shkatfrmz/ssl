@@ -131,7 +131,7 @@ export default function Generator({ user }) {
                   type="text"
                   autoCapitalize="none"
                   spellCheck="false"
-                  placeholder="yourshop.com, www.yourshop.com"
+                  placeholder="yourdomain.com, www.yourdomain.com"
                   value={form.domains}
                   onChange={(e) => update("domains", e.target.value)}
                   onBlur={(e) => {
@@ -148,7 +148,7 @@ export default function Generator({ user }) {
                 <input
                   id="emailAddress"
                   type="email"
-                  placeholder="you@yourshop.com"
+                  placeholder="you@yourdomain.com"
                   value={form.email}
                   onChange={(e) => update("email", e.target.value)}
                   required
