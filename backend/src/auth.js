@@ -1,14 +1,10 @@
-import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { mkdir, readFile, writeFile, unlink, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import * as kv from "./kv.js";
 
 const scryptAsync = promisify(scrypt);
-const SESSION_DIR = join(process.cwd(), "data", "sessions");
 const COOKIE = "sslgenro";
 const MAX_AGE_SEC = 30 * 24 * 60 * 60;
-
-await mkdir(SESSION_DIR, { recursive: true });
 
 export async function hashPassword(password) {
   const salt = randomBytes(16);
@@ -43,56 +39,38 @@ export function sessionToken() {
   return randomBytes(32).toString("hex");
 }
 
-function sessionPath(token) {
-  return join(SESSION_DIR, `${token}.json`);
+// Only a hash of the token is stored, so reading storage does not yield logins.
+function sessionId(token) {
+  return createHash("sha256").update(token).digest("hex");
 }
 
 export async function createSession(userId) {
   const token = sessionToken();
-  const session = {
-    token,
-    userId,
-    createdAt: Date.now(),
-    expiresAt: Date.now() + MAX_AGE_SEC * 1000,
-  };
-  await writeFile(sessionPath(token), JSON.stringify(session));
-  return session;
+  const now = Date.now();
+  const session = { userId, createdAt: now, expiresAt: now + MAX_AGE_SEC * 1000 };
+  await kv.put("sessions", sessionId(token), session, { ttl: MAX_AGE_SEC });
+  return { ...session, token };
 }
 
 export async function getSession(token) {
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
-  try {
-    const session = JSON.parse(await readFile(sessionPath(token), "utf8"));
-    if (Date.now() > session.expiresAt) {
-      await unlink(sessionPath(token)).catch(() => {});
-      return null;
-    }
-    return session;
-  } catch {
+  const session = await kv.get("sessions", sessionId(token));
+  if (!session) return null;
+  if (Date.now() > session.expiresAt) {
+    await kv.del("sessions", sessionId(token));
     return null;
   }
+  return session;
 }
 
 export async function destroySession(token) {
   if (!token) return;
-  await unlink(sessionPath(token)).catch(() => {});
+  await kv.del("sessions", sessionId(token));
 }
 
 export async function destroySessionsForUser(userId) {
-  let files = [];
-  try {
-    files = await readdir(SESSION_DIR);
-  } catch {
-    return;
-  }
-  for (const file of files) {
-    if (!file.endsWith(".json")) continue;
-    try {
-      const session = JSON.parse(await readFile(join(SESSION_DIR, file), "utf8"));
-      if (session.userId === userId) await unlink(join(SESSION_DIR, file)).catch(() => {});
-    } catch {
-      /* ignore */
-    }
+  for (const { id, value } of await kv.list("sessions")) {
+    if (value.userId === userId) await kv.del("sessions", id);
   }
 }
 
@@ -104,6 +82,7 @@ export function setSessionCookie(res, token) {
     "SameSite=Lax",
     `Max-Age=${MAX_AGE_SEC}`,
   ];
+  if (process.env.VERCEL) parts.push("Secure");
   res.setHeader("Set-Cookie", parts.join("; "));
 }
 

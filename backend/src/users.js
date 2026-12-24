@@ -1,25 +1,13 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import * as kv from "./kv.js";
 import { hashPassword, verifyPassword } from "./auth.js";
 import { publicSmtp } from "./mailer.js";
 import { publicDns } from "./dns.js";
 
-const USER_DIR = join(process.cwd(), "data", "users");
-const INDEX_DIR = join(USER_DIR, "by-email");
-
-await mkdir(INDEX_DIR, { recursive: true });
-
-function userPath(id) {
-  return join(USER_DIR, `${id}.json`);
-}
+const EMAIL_NS = "users/by-email";
 
 function emailKey(email) {
   return createHash("sha256").update(String(email).trim().toLowerCase()).digest("hex");
-}
-
-function emailPath(email) {
-  return join(INDEX_DIR, `${emailKey(email)}.json`);
 }
 
 function defaultNotify() {
@@ -58,21 +46,13 @@ export function isAdmin(user) {
   return (user?.role || "user") === "admin";
 }
 
-export async function getUser(id) {
-  try {
-    return JSON.parse(await readFile(userPath(id), "utf8"));
-  } catch {
-    return null;
-  }
+export function getUser(id) {
+  return kv.get("users", String(id));
 }
 
 export async function getUserByEmail(email) {
-  try {
-    const idx = JSON.parse(await readFile(emailPath(email), "utf8"));
-    return getUser(idx.id);
-  } catch {
-    return null;
-  }
+  const idx = await kv.get(EMAIL_NS, emailKey(email));
+  return idx ? getUser(idx.id) : null;
 }
 
 export async function createUser({ email, password, name }) {
@@ -98,8 +78,16 @@ export async function createUser({ email, password, name }) {
     dns: { provider: "none" },
     notify: defaultNotify(),
   };
-  await writeFile(userPath(user.id), JSON.stringify(user, null, 2));
-  await writeFile(emailPath(normalized), JSON.stringify({ id: user.id, email: normalized }));
+  const claimed = await kv.put(EMAIL_NS, emailKey(normalized), { id: user.id, email: normalized }, { onlyNew: true });
+  if (!claimed) {
+    throw Object.assign(new Error("An account with this email already exists."), { status: 409 });
+  }
+  try {
+    await kv.put("users", user.id, user);
+  } catch (err) {
+    await kv.del(EMAIL_NS, emailKey(normalized)).catch(() => {});
+    throw err;
+  }
   return user;
 }
 
@@ -116,27 +104,12 @@ export async function authenticate(email, password) {
 }
 
 export async function saveUser(user) {
-  await writeFile(userPath(user.id), JSON.stringify(user, null, 2));
+  await kv.put("users", user.id, user);
   return user;
 }
 
 export async function listUsers() {
-  let files = [];
-  try {
-    files = await readdir(USER_DIR);
-  } catch {
-    return [];
-  }
-  const users = [];
-  for (const file of files) {
-    if (!file.endsWith(".json")) continue;
-    try {
-      users.push(JSON.parse(await readFile(join(USER_DIR, file), "utf8")));
-    } catch {
-      /* ignore */
-    }
-  }
-  return users;
+  return (await kv.list("users")).map((row) => row.value);
 }
 
 export async function updateSettings(user, body) {

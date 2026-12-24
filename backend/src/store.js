@@ -1,58 +1,23 @@
-import { mkdir, readdir, readFile, writeFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import * as kv from "./kv.js";
 
-const DATA_DIR = join(process.cwd(), "data", "orders");
-const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-await mkdir(DATA_DIR, { recursive: true });
-
-function pathFor(id) {
-  return join(DATA_DIR, `${id}.json`);
-}
+const MAX_AGE_SEC = 7 * 24 * 60 * 60;
 
 export async function saveOrder(order) {
-  await writeFile(pathFor(order.id), JSON.stringify(order, null, 2));
+  await kv.put("orders", order.id, order, { ttl: MAX_AGE_SEC });
   return order;
 }
 
-export async function getOrder(id) {
-  try {
-    const raw = await readFile(pathFor(id), "utf8");
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+export function getOrder(id) {
+  return kv.get("orders", id);
 }
 
-export async function deleteOrder(id) {
-  try {
-    await unlink(pathFor(id));
-  } catch {
-    /* ignore */
-  }
+export function deleteOrder(id) {
+  return kv.del("orders", id);
 }
 
 export async function pruneOrders() {
   const now = Date.now();
-  let files = [];
-  try {
-    files = await readdir(DATA_DIR);
-  } catch {
-    return;
+  for (const { id, value } of await kv.list("orders")) {
+    if (now - (value.createdAt || 0) > MAX_AGE_SEC * 1000) await kv.del("orders", id);
   }
-  await Promise.all(
-    files
-      .filter((f) => f.endsWith(".json"))
-      .map(async (file) => {
-        try {
-          const raw = await readFile(join(DATA_DIR, file), "utf8");
-          const order = JSON.parse(raw);
-          if (now - (order.createdAt || 0) > MAX_AGE_MS) {
-            await unlink(join(DATA_DIR, file));
-          }
-        } catch {
-          /* ignore */
-        }
-      })
-  );
 }

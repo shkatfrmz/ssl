@@ -1,12 +1,4 @@
-import { mkdir, readdir, readFile, writeFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
-
-const CERT_DIR = join(process.cwd(), "data", "certs");
-await mkdir(CERT_DIR, { recursive: true });
-
-function pathFor(id) {
-  return join(CERT_DIR, `${id}.json`);
-}
+import * as kv from "./kv.js";
 
 export function publicCert(cert, { includeSecrets = false } = {}) {
   const base = {
@@ -38,41 +30,25 @@ export function publicCert(cert, { includeSecrets = false } = {}) {
 }
 
 export async function saveCert(cert) {
-  await writeFile(pathFor(cert.id), JSON.stringify(cert, null, 2));
+  await kv.put("certs", cert.id, cert);
   return cert;
 }
 
-export async function getCert(id) {
-  try {
-    return JSON.parse(await readFile(pathFor(id), "utf8"));
-  } catch {
-    return null;
-  }
+export function getCert(id) {
+  return kv.get("certs", id);
+}
+
+export async function listEveryCert() {
+  return (await kv.list("certs")).map((row) => row.value);
 }
 
 export async function listCerts(userId) {
-  let files = [];
-  try {
-    files = await readdir(CERT_DIR);
-  } catch {
-    return [];
-  }
-  const certs = [];
-  for (const file of files) {
-    if (!file.endsWith(".json")) continue;
-    try {
-      const cert = JSON.parse(await readFile(join(CERT_DIR, file), "utf8"));
-      if (cert.userId === userId) certs.push(cert);
-    } catch {
-      /* ignore */
-    }
-  }
-  certs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  return certs;
+  const certs = (await listEveryCert()).filter((cert) => cert.userId === userId);
+  return certs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-export async function removeCert(id) {
-  await unlink(pathFor(id)).catch(() => {});
+export function removeCert(id) {
+  return kv.del("certs", id);
 }
 
 export function certFromOrder(order) {

@@ -1,0 +1,144 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+
+const strings = new Map();
+const sets = new Map();
+let redisDown = false;
+let api, redisServer, apiServer;
+
+function run([cmd, key, ...args]) {
+  const set = sets.get(key) || sets.set(key, new Set()).get(key);
+  switch (cmd) {
+    case "GET": return strings.get(key) ?? null;
+    case "MGET": return [key, ...args].map((k) => strings.get(k) ?? null);
+    case "SET":
+      if (args.includes("NX") && strings.has(key)) return null;
+      strings.set(key, args[0]);
+      return "OK";
+    case "DEL": return Number(strings.delete(key));
+    case "SADD": args.forEach((a) => set.add(a)); return 1;
+    case "SREM": args.forEach((a) => set.delete(a)); return 1;
+    case "SMEMBERS": return [...set];
+    default: throw new Error(cmd);
+  }
+}
+
+const listen = (server) => new Promise((r) => server.listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${server.address().port}`)));
+
+before(async () => {
+  redisServer = createServer(async (req, res) => {
+    let raw = "";
+    for await (const c of req) raw += c;
+    if (redisDown) return res.writeHead(500).end("{}");
+    assert.equal(req.headers.authorization, "Bearer t");
+    res.end(JSON.stringify(JSON.parse(raw).map((c) => ({ result: run(c) }))));
+  });
+  Object.assign(process.env, {
+    VERCEL: "1",
+    KV_REST_API_URL: await listen(redisServer),
+    KV_REST_API_TOKEN: "t",
+    DATA_KEY: "x".repeat(40),
+    CRON_SECRET: "cron-secret",
+  });
+  const { default: handler } = await import("../api/index.js");
+  apiServer = createServer(handler);
+  api = await listen(apiServer);
+});
+
+after(() => {
+  redisServer.close();
+  apiServer.close();
+});
+
+async function call(method, path, { token, body, auth } = {}) {
+  const res = await fetch(api + path, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: auth || (token ? `Bearer ${token}` : "") },
+    body: body && JSON.stringify(body),
+  });
+  return { status: res.status, headers: res.headers, data: await res.json() };
+}
+
+test("account and certificate flow", async () => {
+  const first = await call("POST", "/api/auth/signup", { body: { email: "a@b.co", password: "password1" } });
+  assert.equal(first.status, 201);
+  assert.equal(first.data.user.role, "admin");
+  assert.match(first.headers.get("set-cookie"), /Secure/);
+  const token = first.data.token;
+  assert.equal((await call("POST", "/api/auth/signup", { body: { email: "A@b.co", password: "password1" } })).status, 409);
+  const second = await call("POST", "/api/auth/signup", { body: { email: "c@d.co", password: "password2" } });
+  assert.equal(second.data.user.role, "user");
+
+  const order = await call("POST", "/api/orders", { token, body: { domains: "example.com", agreeTos: true, autoRenew: true } });
+  assert.equal(order.status, 201);
+  const id = order.data.id;
+  assert.equal((await call("POST", `/api/orders/${id}/check`, { token })).status, 200);
+  const issued = await call("POST", `/api/orders/${id}/issue`, { token });
+  assert.match(issued.data.certificate.privateKey, /PRIVATE KEY/);
+  assert.equal((await call("GET", "/api/certs", { token })).data.certs.length, 1);
+  assert.equal((await call("GET", `/api/certs/${id}`, { token: second.data.token })).status, 404);
+
+  for (const [key, value] of strings) {
+    assert.ok(!key.includes(token));
+    assert.doesNotMatch(value + Buffer.from(value, "base64").toString("latin1"), /PRIVATE KEY|a@b\.co|passwordHash/);
+  }
+
+  await call("POST", "/api/auth/password", { token, body: { currentPassword: "password1", password: "password3" } });
+  assert.equal((await call("GET", "/api/auth/me", { token })).status, 401);
+  assert.equal((await call("POST", "/api/auth/login", { body: { email: "a@b.co", password: "password3" } })).status, 200);
+  assert.equal((await call("POST", "/api/auth/login", { body: { email: "a@b.co", password: "password1" } })).status, 401);
+});
+
+test("cron needs the secret", async () => {
+  assert.equal((await call("GET", "/api/cron/maintenance")).status, 401);
+  assert.equal((await call("GET", "/api/cron/maintenance", { auth: "Bearer cron-secret" })).status, 200);
+});
+
+test("a storage outage is an error, not an empty database", async () => {
+  redisDown = true;
+  const res = await call("POST", "/api/auth/signup", { body: { email: "evil@b.co", password: "password1" } });
+  redisDown = false;
+  assert.equal(res.status, 503);
+});
+
+test("missing configuration is reported", async () => {
+  const saved = process.env.DATA_KEY;
+  delete process.env.DATA_KEY;
+  const res = await call("POST", "/api/auth/signup", { body: { email: "z@b.co", password: "password1" } });
+  process.env.DATA_KEY = saved;
+  assert.equal(res.status, 503);
+  assert.match(res.data.error, /DATA_KEY/);
+});
+
+test("bodies parsed by Vercel are accepted", async () => {
+  const { default: handler } = await import("../api/index.js");
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const c of req) raw += c;
+    Object.defineProperty(req, "body", { get: () => JSON.parse(raw) });
+    handler(req, res);
+  });
+  const url = await listen(server);
+  const res = await fetch(`${url}/api/auth/login`, { method: "POST", body: JSON.stringify({ email: "c@d.co", password: "password2" }) });
+  const bad = await fetch(`${url}/api/auth/login`, { method: "POST", body: "{nope" });
+  server.close();
+  assert.equal(res.status, 200);
+  assert.equal(bad.status, 400);
+});
+
+test("CSR is valid according to openssl", async () => {
+  const { createCsrDer } = await import("../backend/src/csr.js");
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" });
+  const long = `${"a".repeat(60)}.example.org`;
+  for (const domains of [["example.org", "*.example.org"], [long], Array.from({ length: 10 }, (_, i) => `host-${i}.example.org`)]) {
+    const out = execFileSync("openssl", ["req", "-inform", "DER", "-noout", "-verify", "-text"], {
+      input: createCsrDer(domains, pem), stdio: ["pipe", "pipe", "pipe"], encoding: "utf8",
+    });
+    for (const d of domains) assert.ok(out.includes(`DNS:${d}`));
+  }
+  assert.throws(() => execFileSync("openssl", ["req", "-inform", "DER", "-noout", "-verify"], { input: Buffer.from("junk"), stdio: "pipe" }));
+});

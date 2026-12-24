@@ -6,17 +6,13 @@ import {
   sign as cryptoSign,
   X509Certificate,
 } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import * as kv from "./kv.js";
 import { createCsrDer } from "./csr.js";
 
 const DIRECTORY_URLS = {
   live: "https://acme-v02.api.letsencrypt.org/directory",
   staging: "https://acme-staging-v02.api.letsencrypt.org/directory",
 };
-
-const ACCOUNT_DIR = join(process.cwd(), "data", "accounts");
-await mkdir(ACCOUNT_DIR, { recursive: true });
 
 function b64url(buf) {
   const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
@@ -32,90 +28,6 @@ function jwkThumbprint(jwk) {
   return b64url(createHash("sha256").update(canonical).digest());
 }
 
-function encodeLength(len) {
-  if (len < 128) return Buffer.from([len]);
-  const bytes = [];
-  let n = len;
-  while (n > 0) {
-    bytes.unshift(n & 0xff);
-    n >>= 8;
-  }
-  return Buffer.from([0x80 | bytes.length, ...bytes]);
-}
-
-function derSequence(...parts) {
-  const body = Buffer.concat(parts);
-  return Buffer.concat([Buffer.from([0x30]), encodeLength(body.length), body]);
-}
-
-function derInteger(buf) {
-  let bytes = Buffer.from(buf);
-  if (bytes[0] & 0x80) bytes = Buffer.concat([Buffer.from([0x00]), bytes]);
-  return Buffer.concat([Buffer.from([0x02]), encodeLength(bytes.length), bytes]);
-}
-
-function derBitString(buf) {
-  const body = Buffer.concat([Buffer.from([0x00]), buf]);
-  return Buffer.concat([Buffer.from([0x03]), encodeLength(body.length), body]);
-}
-
-function derOctetString(buf) {
-  return Buffer.concat([Buffer.from([0x04]), encodeLength(buf.length), buf]);
-}
-
-function derOid(oid) {
-  const parts = oid.split(".").map((n) => parseInt(n, 10));
-  const bytes = [40 * parts[0] + parts[1]];
-  for (let i = 2; i < parts.length; i++) {
-    let v = parts[i];
-    const stack = [v & 0x7f];
-    v >>= 7;
-    while (v > 0) {
-      stack.unshift((v & 0x7f) | 0x80);
-      v >>= 7;
-    }
-    bytes.push(...stack);
-  }
-  const body = Buffer.from(bytes);
-  return Buffer.concat([Buffer.from([0x06]), encodeLength(body.length), body]);
-}
-
-function derUtf8(str) {
-  const body = Buffer.from(str, "utf8");
-  return Buffer.concat([Buffer.from([0x0c]), encodeLength(body.length), body]);
-}
-
-function derSet(...parts) {
-  const body = Buffer.concat(parts);
-  return Buffer.concat([Buffer.from([0x31]), encodeLength(body.length), body]);
-}
-
-function derContext(tag, constructed, ...parts) {
-  const body = Buffer.concat(parts);
-  const first = (constructed ? 0xa0 : 0x80) | tag;
-  return Buffer.concat([Buffer.from([first]), encodeLength(body.length), body]);
-}
-
-function buildCsrDer(domains, privateKey, publicSpki) {
-  const cn = domains[0].replace(/^\*\./, "");
-  const version = derInteger(Buffer.from([0x00]));
-  const subject = derSequence(derSet(derSequence(derOid("2.5.4.3"), derUtf8(cn))));
-  const sanValues = domains.map((d) => {
-    const dns = Buffer.from(d, "ascii");
-    return Buffer.concat([Buffer.from([0x82]), encodeLength(dns.length), dns]);
-  });
-  const sanExt = derSequence(derOid("2.5.29.17"), derOctetString(derSequence(...sanValues)));
-  const extReq = derSequence(derOid("1.2.840.113549.1.9.14"), derSet(derSequence(sanExt)));
-  const attributes = derContext(0, true, extReq);
-  const certificationRequestInfo = derSequence(version, subject, publicSpki, attributes);
-  const sig = cryptoSign("sha256", certificationRequestInfo, {
-    key: privateKey,
-    dsaEncoding: "der",
-  });
-  const alg = derSequence(derOid("1.2.840.10045.4.3.2"));
-  return derSequence(certificationRequestInfo, alg, derBitString(sig));
-}
-
 export class AcmeClient {
   constructor({ email, mode = "live" }) {
     this.email = email.toLowerCase();
@@ -127,18 +39,16 @@ export class AcmeClient {
     this.jwk = null;
   }
 
-  accountPath() {
-    const hash = createHash("sha256").update(`${this.mode}:${this.email}`).digest("hex").slice(0, 16);
-    return join(ACCOUNT_DIR, `${hash}.json`);
+  accountId() {
+    return createHash("sha256").update(`${this.mode}:${this.email}`).digest("hex").slice(0, 16);
   }
 
   async loadOrCreateAccountKey() {
-    const path = this.accountPath();
-    try {
-      const saved = JSON.parse(await readFile(path, "utf8"));
+    const saved = await kv.get("accounts", this.accountId());
+    if (saved) {
       this.accountKey = createPrivateKey(saved.privateKeyPem);
       this.accountUrl = saved.accountUrl || null;
-    } catch {
+    } else {
       const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
       this.accountKey = privateKey;
       this.accountUrl = null;
@@ -149,14 +59,12 @@ export class AcmeClient {
 
   async persistAccount() {
     const pem = this.accountKey.export({ type: "pkcs8", format: "pem" });
-    await writeFile(
-      this.accountPath(),
-      JSON.stringify(
-        { email: this.email, mode: this.mode, accountUrl: this.accountUrl, privateKeyPem: pem },
-        null,
-        2
-      )
-    );
+    await kv.put("accounts", this.accountId(), {
+      email: this.email,
+      mode: this.mode,
+      accountUrl: this.accountUrl,
+      privateKeyPem: pem,
+    });
   }
 
   async fetchDirectory() {
@@ -406,7 +314,7 @@ export class AcmeClient {
     }
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const keyPem = privateKey.export({ type: "pkcs8", format: "pem" });
-    const csrDer = await createCsrDer(domains, keyPem);
+    const csrDer = createCsrDer(domains, keyPem);
     const csr = b64url(csrDer);
     const { res, data } = await this.post(order.finalize, { csr });
     if (!res.ok) {

@@ -45,3 +45,17 @@ Optional environment on the API:
 Issued certificates and expiry reminders are emailed only after SMTP is saved. Let's Encrypt always re-validates on renew; unattended DNS-01 renew publishes `_acme-challenge` TXT records through Cloudflare, then removes them.
 
 Forgot password emails a one-hour `#reset?token=` link. Platform SMTP can be set with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`. If those are unset, SSLgenro uses the administrator's saved mailbox. Admins can also set a password directly from Accounts.
+
+## Deploy on Vercel
+
+`vercel.json` serves the frontend as static files, `backend/src/app.js` as one function under `/api`, and runs renewals and expiry notices once a day.
+
+1. Import the repository in Vercel. Keep the root directory as `./`.
+2. In the project's Storage tab, connect an Upstash Redis database. It adds `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+3. Add these environment variables, then redeploy:
+   - `DATA_KEY`: 32+ random characters. Encrypts everything stored in Redis. Back it up: if it is lost or changed, stored accounts and certificates cannot be read.
+   - `CRON_SECRET`: 32+ random characters. Protects the daily job.
+   - `APP_ORIGIN`: the site address, such as `https://your-project.vercel.app`. Used in password reset links.
+4. Create your own account straight away. The first account becomes the administrator.
+
+Without Redis settings the API keeps using JSON files in `backend/data`, as before. Run the tests with `npm test`.

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { listUsers } from "./users.js";
-import { listCerts, saveCert, certFromOrder } from "./certs.js";
+import { listEveryCert, saveCert, certFromOrder } from "./certs.js";
 import { saveOrder } from "./store.js";
 import { publishChallenges, cleanupChallenges } from "./dns.js";
 import { notifyExpiry, notifyRenewed } from "./notify.js";
@@ -20,13 +20,11 @@ function daysLeft(cert) {
 }
 
 export async function listAllCerts() {
-  const users = await listUsers();
-  const all = [];
-  for (const user of users) {
-    const certs = await listCerts(user.id);
-    for (const cert of certs) all.push({ user, cert });
-  }
-  return all;
+  const users = new Map((await listUsers()).map((user) => [user.id, user]));
+  const certs = await listEveryCert();
+  return certs
+    .filter((cert) => users.has(cert.userId))
+    .map((cert) => ({ user: users.get(cert.userId), cert }));
 }
 
 async function sendExpiryNotice(user, cert) {
@@ -139,8 +137,11 @@ export async function renewCertificate(user, cert, { clientFor, acmMode }) {
   }
 }
 
-export async function runMaintenance({ clientFor, acmMode }) {
+// budgetMs stops new renewals from starting late in a time-limited serverless
+// run. Anything skipped is picked up next time, least recently tried first.
+export async function runMaintenance({ clientFor, acmMode, budgetMs = Infinity }) {
   const rows = await listAllCerts();
+  rows.sort((a, b) => (a.cert.lastRenewAttemptAt || 0) - (b.cert.lastRenewAttemptAt || 0));
   const now = Date.now();
   for (const { user, cert } of rows) {
     if (cert.status !== "active") continue;
@@ -148,6 +149,7 @@ export async function runMaintenance({ clientFor, acmMode }) {
     const exp = expiryMs(cert);
     const due = cert.autoRenew && exp && exp - now <= EXPIRY_WINDOW_MS;
     if (!due) continue;
+    if (Date.now() - now > budgetMs) continue;
     const lastTry = cert.lastRenewAttemptAt || 0;
     if (now - lastTry < 6 * 60 * 60 * 1000) continue;
     cert.lastRenewAttemptAt = now;

@@ -1,45 +1,37 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 
-const execFileAsync = promisify(execFile);
+function der(tag, ...parts) {
+  const body = Buffer.concat(parts);
+  if (body.length < 128) return Buffer.concat([Buffer.from([tag, body.length]), body]);
+  const len = [];
+  for (let n = body.length; n > 0; n >>= 8) len.unshift(n & 0xff);
+  return Buffer.concat([Buffer.from([tag, 0x80 | len.length, ...len]), body]);
+}
 
-export async function createCsrDer(domains, privateKeyPem) {
-  const dir = await mkdtemp(join(tmpdir(), "sslgenro-csr-"));
-  const keyPath = join(dir, "key.pem");
-  const csrPath = join(dir, "csr.der");
-  const confPath = join(dir, "openssl.cnf");
-  const cn = domains[0].replace(/^\*\./, "");
-  if (/[\r\n=]/.test(cn) || domains.some((d) => /[\r\n,]/.test(d))) {
+const seq = (...parts) => der(0x30, ...parts);
+const set = (...parts) => der(0x31, ...parts);
+const oid = (hex) => der(0x06, Buffer.from(hex, "hex"));
+
+const OID_COMMON_NAME = oid("550403");
+const OID_SUBJECT_ALT_NAME = oid("551d11");
+const OID_EXTENSION_REQUEST = oid("2a864886f70d01090e");
+const OID_ECDSA_SHA256 = oid("2a8648ce3d040302");
+
+// PKCS#10 request for a P-256 key, built without the openssl binary because
+// serverless runtimes do not ship one.
+export function createCsrDer(domains, privateKeyPem) {
+  if (!domains.length || domains.some((d) => !/^[a-z0-9.*-]+$/i.test(d))) {
     throw new Error("Invalid domain in CSR.");
   }
-  const san = domains.map((d) => `DNS:${d}`).join(",");
-  const conf = `[req]
-distinguished_name = dn
-prompt = no
-[dn]
-CN = ${cn}
-[SAN]
-subjectAltName = ${san}
-`;
-  await writeFile(keyPath, privateKeyPem);
-  await writeFile(confPath, conf);
-  await execFileAsync("openssl", [
-    "req",
-    "-new",
-    "-sha256",
-    "-key",
-    keyPath,
-    "-outform",
-    "DER",
-    "-out",
-    csrPath,
-    "-config",
-    confPath,
-    "-reqexts",
-    "SAN",
-  ]);
-  return readFile(csrPath);
+  const key = createPrivateKey(privateKeyPem);
+  const spki = createPublicKey(key).export({ type: "spki", format: "der" });
+  // A common name is limited to 64 characters; the SAN list is what counts.
+  const cn = domains.map((d) => d.replace(/^\*\./, "")).find((d) => d.length <= 64);
+  const subject = cn ? seq(set(seq(OID_COMMON_NAME, der(0x0c, Buffer.from(cn))))) : seq();
+  const names = seq(...domains.map((d) => der(0x82, Buffer.from(d, "ascii"))));
+  const extensions = seq(seq(OID_SUBJECT_ALT_NAME, der(0x04, names)));
+  const attributes = der(0xa0, seq(OID_EXTENSION_REQUEST, set(extensions)));
+  const info = seq(der(0x02, Buffer.from([0])), subject, spki, attributes);
+  const signature = sign("sha256", info, { key, dsaEncoding: "der" });
+  return seq(info, seq(OID_ECDSA_SHA256), der(0x03, Buffer.from([0]), signature));
 }
