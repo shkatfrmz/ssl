@@ -25,10 +25,10 @@ export default function Home({ signedIn }) {
       <section className="band white">
         <div className="container split hero">
           <div className="stack">
-            <h1 className="display">Put the S in your https.</h1>
+            <h1 className="display">Secure your website with a trusted SSL certificate</h1>
             <p className="lede">
-              Get a trusted Let’s Encrypt certificate for any domain you control. We walk you through proving it’s
-              yours, then keep the certificate safe in your vault.
+              Issued by Let’s Encrypt for any domain you control. We walk you through proving it’s yours, then keep the
+              certificate safe in your vault.
             </p>
             <div className="actions">
               <a className="btn primary" href={start}>Get a certificate</a>
