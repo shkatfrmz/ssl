@@ -7,7 +7,7 @@ Account-backed Let's Encrypt certificate desk. Sign up, prove domain control wit
 - Frontend: Vite + React (port 5173), proxies `/api` to the backend
 - Backend: Node.js ACME v2 client talking to Let's Encrypt (port 3001)
 - Auth: scrypt passwords, httpOnly session cookie (Bearer token also accepted)
-- First signed-up account is an administrator (or `ADMIN_EMAIL`). Admins can reset any user password.
+- First signed-up account is an administrator. An existing account matching `ADMIN_EMAIL` is promoted at startup or by the daily job, so register it before setting the variable. Admins can reset any user password.
 
 ## Run locally
 

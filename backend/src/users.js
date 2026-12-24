@@ -65,8 +65,9 @@ export async function createUser({ email, password, name }) {
     throw Object.assign(new Error("Password must be at least 8 characters."), { status: 400 });
   }
   const users = await listUsers();
-  const bootstrap = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
-  const role = !users.length || (bootstrap && normalized === bootstrap) ? "admin" : "user";
+  // Addresses are not verified at signup, so matching ADMIN_EMAIL here would let
+  // anyone claim the role. ensureAdmin() promotes that account later instead.
+  const role = users.length ? "user" : "admin";
   const user = {
     id: randomUUID(),
     email: normalized,

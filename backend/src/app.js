@@ -29,6 +29,7 @@ import { saveCert, getCert, listCerts, removeCert, publicCert, certFromOrder } f
 import { sendMail, smtpReady, resetEmail, adminResetEmail } from "./mailer.js";
 import { createResetToken, consumeResetToken, pruneResets } from "./resets.js";
 import { notifyIssued } from "./notify.js";
+import { clientIp, limit } from "./limits.js";
 import { runMaintenance, renewCertificate } from "./renew.js";
 import { publishChallenges, cleanupChallenges, verifyCloudflare } from "./dns.js";
 
@@ -232,6 +233,7 @@ async function ownedCert(id, user) {
 async function handleSignup(req, res) {
   const body = await readBody(req);
   assertEmail(body.email, { strictContact: false });
+  await limit("signupIp", clientIp(req));
   const user = await createUser({ email: body.email, password: body.password, name: body.name });
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
@@ -240,6 +242,8 @@ async function handleSignup(req, res) {
 
 async function handleLogin(req, res) {
   const body = await readBody(req);
+  await limit("loginIp", clientIp(req));
+  await limit("loginEmail", body.email || "");
   const user = await authenticate(body.email, body.password);
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
@@ -279,18 +283,20 @@ async function mailerForReset() {
   if (platform && smtpReady(platform)) return platform;
   const users = await listUsers();
   const admin = users.find((u) => u.role === "admin" && smtpReady(u.smtp || {}));
-  if (admin) return admin.smtp;
-  const any = users.find((u) => smtpReady(u.smtp || {}));
-  return any?.smtp || null;
+  return admin?.smtp || null;
+}
+
+function resetMailUnavailable() {
+  return Object.assign(
+    new Error("Password reset email is not configured. Ask an administrator to set a new password."),
+    { status: 503 }
+  );
 }
 
 async function sendResetMail(req, user, { admin } = {}) {
   const smtp = await mailerForReset();
   if (!smtp) {
-    throw Object.assign(
-      new Error("Password reset email is not configured. Ask an administrator to set a new password, or save SMTP in Settings."),
-      { status: 503 }
-    );
+    throw resetMailUnavailable();
   }
   const token = await createResetToken(user.id);
   const mail = admin
@@ -303,20 +309,20 @@ async function sendResetMail(req, user, { admin } = {}) {
 async function handleForgot(req, res) {
   const body = await readBody(req);
   assertEmail(body.email, { strictContact: false });
+  await limit("forgotIp", clientIp(req));
+  await limit("forgotEmail", body.email);
+  // Checked before the lookup so the answer does not reveal who has an account.
+  if (!(await mailerForReset())) throw resetMailUnavailable();
   const user = await getUserByEmail(String(body.email).trim().toLowerCase());
   const generic = { ok: true, message: "If that email has an account, a reset link was sent." };
   if (!user) return json(res, 200, generic);
-  try {
-    await sendResetMail(req, user);
-  } catch (err) {
-    if (err.status === 503) throw err;
-    throw Object.assign(new Error("Could not send the reset email. Try again or ask an administrator."), { status: 502 });
-  }
+  await sendResetMail(req, user).catch((err) => console.error("reset mail failed", err.message));
   return json(res, 200, generic);
 }
 
 async function handleReset(req, res) {
   const body = await readBody(req);
+  await limit("resetIp", clientIp(req));
   const record = await consumeResetToken(body.token);
   if (!record) {
     throw Object.assign(new Error("This reset link is invalid or expired."), { status: 400 });
@@ -377,6 +383,7 @@ async function handleMe(req, res) {
 
 async function handleCreate(req, res, user) {
   const body = await readBody(req);
+  await limit("orderUser", user.id);
   const domains = parseDomains(body.domains || body.domainName || "");
   assertDomains(domains);
   const demo = isDemoRequest(domains, body.demo);
@@ -501,6 +508,7 @@ async function handleTestMail(req, res, user) {
   if (!smtpReady(user.smtp || {})) {
     throw Object.assign(new Error("Save SMTP host and from-address in Settings first."), { status: 400 });
   }
+  await limit("mailUser", user.id);
   const to = user.email;
   await sendMail(user.smtp, {
     to,

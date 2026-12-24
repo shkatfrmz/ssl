@@ -127,6 +127,25 @@ export async function del(ns, id) {
   });
 }
 
+const localHits = new Map();
+
+// Counts a hit in a fixed window and returns the total so far.
+export async function hit(id, windowSec) {
+  const slot = Math.floor(Date.now() / 1000 / windowSec);
+  if (useRedis()) {
+    const key = `${PREFIX}:rate:${id}:${slot}`;
+    const [count] = await redis([["INCR", key], ["EXPIRE", key, windowSec]]);
+    return count;
+  }
+  const now = Date.now();
+  for (const [key, entry] of localHits) if (entry.until < now) localHits.delete(key);
+  const key = `${id}:${slot}`;
+  const entry = localHits.get(key) || { count: 0, until: now + windowSec * 1000 };
+  entry.count += 1;
+  localHits.set(key, entry);
+  return entry.count;
+}
+
 // Returns [{ id, value }] for every record in the namespace.
 export async function list(ns) {
   if (useRedis()) {

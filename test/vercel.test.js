@@ -21,6 +21,8 @@ function run([cmd, key, ...args]) {
     case "DEL": return Number(strings.delete(key));
     case "SADD": args.forEach((a) => set.add(a)); return 1;
     case "SREM": args.forEach((a) => set.delete(a)); return 1;
+    case "INCR": strings.set(key, (strings.get(key) || 0) + 1); return strings.get(key);
+    case "EXPIRE": return 1;
     case "SMEMBERS": return [...set];
     default: throw new Error(cmd);
   }
@@ -82,6 +84,7 @@ test("account and certificate flow", async () => {
   assert.equal((await call("GET", `/api/certs/${id}`, { token: second.data.token })).status, 404);
 
   for (const [key, value] of strings) {
+    if (key.includes(":rate:")) continue;
     assert.ok(!key.includes(token));
     assert.doesNotMatch(value + Buffer.from(value, "base64").toString("latin1"), /PRIVATE KEY|a@b\.co|passwordHash/);
   }
@@ -90,6 +93,32 @@ test("account and certificate flow", async () => {
   assert.equal((await call("GET", "/api/auth/me", { token })).status, 401);
   assert.equal((await call("POST", "/api/auth/login", { body: { email: "a@b.co", password: "password3" } })).status, 200);
   assert.equal((await call("POST", "/api/auth/login", { body: { email: "a@b.co", password: "password1" } })).status, 401);
+});
+
+test("password reset never uses another user's mailbox or reveals accounts", async () => {
+  const login = await call("POST", "/api/auth/login", { body: { email: "c@d.co", password: "password2" } });
+  const smtp = { host: "127.0.0.1", port: 1, username: "c", password: "p", fromEmail: "c@d.co" };
+  await call("PATCH", "/api/settings", { token: login.data.token, body: { smtp } });
+  const known = await call("POST", "/api/auth/forgot", { body: { email: "a@b.co" } });
+  const unknown = await call("POST", "/api/auth/forgot", { body: { email: "nobody@b.co" } });
+  assert.equal(known.status, 503);
+  assert.deepEqual([known.status, known.data], [unknown.status, unknown.data]);
+});
+
+test("ADMIN_EMAIL cannot be claimed by signing up", async () => {
+  process.env.ADMIN_EMAIL = "boss@b.co";
+  const res = await call("POST", "/api/auth/signup", { body: { email: "boss@b.co", password: "password1" } });
+  delete process.env.ADMIN_EMAIL;
+  assert.equal(res.data.user.role, "user");
+});
+
+test("login guessing is limited per account", async () => {
+  const statuses = [];
+  for (let i = 0; i < 12; i++) {
+    statuses.push((await call("POST", "/api/auth/login", { body: { email: "victim@b.co", password: "x" } })).status);
+  }
+  assert.deepEqual(statuses.slice(0, 10), Array(10).fill(401));
+  assert.deepEqual(statuses.slice(10), [429, 429]);
 });
 
 test("cron needs the secret", async () => {
