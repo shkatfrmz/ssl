@@ -50,6 +50,12 @@ export function getUser(id) {
   return kv.get("users", String(id));
 }
 
+// Mail and Cloudflare settings belong to administrators only. Anything a member
+// saved before that rule is ignored, and dropped the next time they are saved.
+export function accountFor(user) {
+  return isAdmin(user) ? user : { ...user, smtp: {}, dns: { provider: "none" }, notify: defaultNotify() };
+}
+
 export async function getUserByEmail(email) {
   const idx = await kv.get(EMAIL_NS, emailKey(email));
   return idx ? getUser(idx.id) : null;

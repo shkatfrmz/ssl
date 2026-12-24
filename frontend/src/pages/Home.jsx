@@ -9,7 +9,7 @@ const STEPS = [
 const AUDIENCES = [
   ["Shop owners", "Clear the browser warning yourself, with plain instructions at each step."],
   ["Freelancers and agencies", "Keep every client’s certificates in one vault and see what expires next."],
-  ["IT teams", "Issue wildcards over DNS, and let Cloudflare domains renew on their own."],
+  ["IT teams", "Issue wildcards over DNS, and keep every certificate and key in one place."],
 ];
 
 const KINDS = [
@@ -148,8 +148,8 @@ export default function Home({ signedIn }) {
           <div className="stack">
             <h2>Never caught out by an expiry date</h2>
             <p className="lede">
-              Certificates last 90 days. Connect your mailbox and we’ll email you about a week before one runs out.
-              Connect Cloudflare and we’ll renew it for you.
+              Certificates last 90 days. Your vault shows when each one runs out and warns you two weeks ahead, so you
+              have time to request a new one.
             </p>
             <div className="actions">
               <a className="btn primary" href={start}>{signedIn ? "New certificate" : "Create account"}</a>

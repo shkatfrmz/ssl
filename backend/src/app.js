@@ -23,6 +23,7 @@ import {
   changePassword,
   ensureAdmin,
   isAdmin,
+  accountFor,
   listUsers,
 } from "./users.js";
 import { saveCert, getCert, listCerts, removeCert, publicCert, certFromOrder } from "./certs.js";
@@ -30,6 +31,7 @@ import { sendMail, smtpReady, resetEmail, adminResetEmail } from "./mailer.js";
 import { createResetToken, consumeResetToken, pruneResets } from "./resets.js";
 import { notifyIssued } from "./notify.js";
 import { clientIp, limit } from "./limits.js";
+import { siteMailer } from "./sitemail.js";
 import { runMaintenance, renewCertificate } from "./renew.js";
 import { publishChallenges, cleanupChallenges, verifyCloudflare } from "./dns.js";
 
@@ -91,6 +93,12 @@ function readStream(req) {
   });
 }
 
+// What the signed-in person's own pages need to know.
+async function userView(user) {
+  const account = accountFor(user);
+  return { ...publicUser(account), emailReady: smtpReady(account.smtp || {}) || Boolean(await siteMailer()) };
+}
+
 async function requireUser(req) {
   const token = readSessionToken(req);
   const session = await getSession(token);
@@ -101,7 +109,7 @@ async function requireUser(req) {
   if (!user) {
     throw Object.assign(new Error("Account not found."), { status: 401 });
   }
-  return user;
+  return accountFor(user);
 }
 
 function publicOrder(order, extra = {}) {
@@ -239,7 +247,7 @@ async function handleSignup(req, res) {
   const user = await createUser({ email: body.email, password: body.password, name: body.name });
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
-  return json(res, 201, { user: publicUser(user), token: session.token });
+  return json(res, 201, { user: await userView(user), token: session.token });
 }
 
 async function handleLogin(req, res) {
@@ -249,7 +257,7 @@ async function handleLogin(req, res) {
   const user = await authenticate(body.email, body.password);
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
-  return json(res, 200, { user: publicUser(user), token: session.token });
+  return json(res, 200, { user: await userView(user), token: session.token });
 }
 
 async function handleLogout(req, res) {
@@ -264,30 +272,6 @@ function requestOrigin(req) {
   return process.env.APP_ORIGIN || `${proto}://${host}`;
 }
 
-function platformSmtp() {
-  const host = process.env.SMTP_HOST;
-  const fromEmail = process.env.SMTP_FROM || process.env.SMTP_USER;
-  if (!host || !fromEmail) return null;
-  return {
-    preset: "custom",
-    host,
-    port: Number(process.env.SMTP_PORT || 587),
-    secure: process.env.SMTP_SECURE === "1",
-    username: process.env.SMTP_USER || "",
-    password: process.env.SMTP_PASS || "",
-    fromEmail,
-    fromName: process.env.SMTP_FROM_NAME || "SSLgenro",
-  };
-}
-
-async function mailerForReset() {
-  const platform = platformSmtp();
-  if (platform && smtpReady(platform)) return platform;
-  const users = await listUsers();
-  const admin = users.find((u) => u.role === "admin" && smtpReady(u.smtp || {}));
-  return admin?.smtp || null;
-}
-
 function resetMailUnavailable() {
   return Object.assign(
     new Error("Password reset email is not configured. Ask an administrator to set a new password."),
@@ -296,7 +280,7 @@ function resetMailUnavailable() {
 }
 
 async function sendResetMail(req, user, { admin } = {}) {
-  const smtp = await mailerForReset();
+  const smtp = await siteMailer();
   if (!smtp) {
     throw resetMailUnavailable();
   }
@@ -314,7 +298,7 @@ async function handleForgot(req, res) {
   await limit("forgotIp", clientIp(req));
   await limit("forgotEmail", body.email);
   // Checked before the lookup so the answer does not reveal who has an account.
-  if (!(await mailerForReset())) throw resetMailUnavailable();
+  if (!(await siteMailer())) throw resetMailUnavailable();
   const user = await getUserByEmail(String(body.email).trim().toLowerCase());
   const generic = { ok: true, message: "If that email has an account, a reset link was sent." };
   if (!user) return json(res, 200, generic);
@@ -337,7 +321,7 @@ async function handleReset(req, res) {
   await destroySessionsForUser(user.id);
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
-  return json(res, 200, { user: publicUser(user), token: session.token });
+  return json(res, 200, { user: await userView(user), token: session.token });
 }
 
 async function handleChangePassword(req, res, user) {
@@ -346,7 +330,7 @@ async function handleChangePassword(req, res, user) {
   await destroySessionsForUser(user.id);
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
-  return json(res, 200, { ok: true, token: session.token, user: publicUser(user) });
+  return json(res, 200, { ok: true, token: session.token, user: await userView(user) });
 }
 
 async function requireAdmin(user) {
@@ -380,7 +364,7 @@ async function handleAdminReset(req, res, admin) {
 
 async function handleMe(req, res) {
   const user = await requireUser(req);
-  return json(res, 200, { user: publicUser(user) });
+  return json(res, 200, { user: await userView(user) });
 }
 
 async function handleCreate(req, res, user) {
@@ -405,7 +389,7 @@ async function handleCreate(req, res, user) {
     email: contactEmail,
     verificationType,
     reminder: Boolean(body.reminder),
-    autoRenew: Boolean(body.autoRenew),
+    autoRenew: isAdmin(user) && Boolean(body.autoRenew),
     mode: demo ? "demo" : ACME_MODE,
     demo,
     createdAt: Date.now(),
@@ -503,7 +487,7 @@ async function handleIssue(id, res, user) {
 async function handleSettings(req, res, user) {
   const body = await readBody(req);
   const updated = await updateSettings(user, body);
-  return json(res, 200, { user: publicUser(updated) });
+  return json(res, 200, { user: await userView(updated) });
 }
 
 async function handleTestMail(req, res, user) {
@@ -609,8 +593,9 @@ export async function handler(req, res) {
       return await handleAdminReset(req, res, user);
     }
 
+    if (pathname === "/api/settings" || pathname.startsWith("/api/settings/")) await requireAdmin(user);
     if (req.method === "GET" && pathname === "/api/settings") {
-      return json(res, 200, { user: publicUser(user) });
+      return json(res, 200, { user: await userView(user) });
     }
     if (req.method === "PATCH" && pathname === "/api/settings") {
       return await handleSettings(req, res, user);

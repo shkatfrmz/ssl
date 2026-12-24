@@ -39,12 +39,14 @@ Optional environment on the API:
 3. Publish the challenge file or TXT record
 4. Self-test from SSLgenro, then issue
 5. Manage downloads, revocation, and deletion from the vault
-6. In Settings, store SMTP (Gmail app password, Office 365, or Postfix) so issue and expiry mail is sent
+6. Settings are for administrators only. There, store SMTP (Gmail app password, Office 365, or Postfix) so issue and expiry mail is sent
 7. Optional: store a Cloudflare Zone DNS Edit token so DNS-01 certificates auto-renew without a second TXT step
 
 Issued certificates and expiry reminders are emailed only after SMTP is saved. Let's Encrypt always re-validates on renew; unattended DNS-01 renew publishes `_acme-challenge` TXT records through Cloudflare, then removes them.
 
 Forgot password emails a one-hour `#reset?token=` link. Platform SMTP can be set with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`. If those are unset, SSLgenro uses the administrator's saved mailbox. Admins can also set a password directly from Accounts.
+
+Members get expiry reminders from the site's mailbox, without certificate files. An administrator's Cloudflare token is only ever used for that administrator's own certificates.
 
 ## Deploy on Vercel
 

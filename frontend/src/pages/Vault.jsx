@@ -118,7 +118,7 @@ export default function Vault({ user }) {
     if (cert.revokedAt) return `Revoked ${formatDate(cert.revokedAt)}`;
     if (cert.demo) return "Sample, not trusted by browsers";
     if (cert.status === "active" && cert.autoRenew && cloudflare) return "Renews automatically";
-    if (cert.status === "active" && cert.reminder) return "Reminder on";
+    if (cert.status === "active" && cert.reminder && user?.emailReady) return "Reminder on";
     return "";
   }
 

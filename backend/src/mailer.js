@@ -137,7 +137,8 @@ export async function sendMail(smtp, { to, subject, text, attachments = [] }) {
   const preset = smtpPreset(smtp.preset || "custom");
   const host = smtp.host || preset.host;
   const port = Number(smtp.port || preset.port || 587);
-  const secure = Boolean(smtp.secure ?? preset.secure);
+  // Port 465 speaks TLS from the first byte; the others upgrade with STARTTLS.
+  const secure = port === 465 || Boolean(smtp.secure ?? preset.secure);
   const username = smtp.username || smtp.fromEmail;
   const password = smtp.password;
   const fromEmail = smtp.fromEmail || username;

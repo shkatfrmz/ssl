@@ -48,7 +48,7 @@ export default function Generator({ user }) {
         email: form.email,
         verificationType,
         reminder: form.reminder,
-        autoRenew: form.autoRenew,
+        autoRenew: user?.role === "admin" && form.autoRenew,
         agreeTos: form.agreeTos,
       });
       setOrder(created);
@@ -102,6 +102,7 @@ export default function Generator({ user }) {
     setForm({ ...INITIAL, email: user?.email || "" });
   }
 
+  const admin = user?.role === "admin";
   const cloudflare = Boolean(user?.dns?.configured);
 
   return (
@@ -190,16 +191,26 @@ export default function Generator({ user }) {
                   <input type="checkbox" checked={form.reminder} onChange={(e) => update("reminder", e.target.checked)} />
                   <span>
                     Email me about 7 days before it expires
-                    {!user?.smtp?.configured && <span className="hint">Needs email set up in <a href="#settings">Settings</a>.</span>}
+                    {!user?.emailReady && (
+                      <span className="hint">
+                        {admin ? (
+                          <>Needs email set up in <a href="#settings">Settings</a>.</>
+                        ) : (
+                          "This site isn’t sending email yet, so check your vault too."
+                        )}
+                      </span>
+                    )}
                   </span>
                 </label>
-                <label className="check">
-                  <input type="checkbox" checked={form.autoRenew} onChange={(e) => update("autoRenew", e.target.checked)} />
-                  <span>
-                    Renew it for me
-                    {!cloudflare && <span className="hint">Needs Cloudflare connected in <a href="#settings">Settings</a>.</span>}
-                  </span>
-                </label>
+                {admin && (
+                  <label className="check">
+                    <input type="checkbox" checked={form.autoRenew} onChange={(e) => update("autoRenew", e.target.checked)} />
+                    <span>
+                      Renew it for me
+                      {!cloudflare && <span className="hint">Needs Cloudflare connected in <a href="#settings">Settings</a>.</span>}
+                    </span>
+                  </label>
+                )}
                 <label className="check">
                   <input
                     type="checkbox"

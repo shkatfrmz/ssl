@@ -1,19 +1,24 @@
 import { sendMail, issuedEmail, expiryEmail, renewedEmail, pemAttachments, smtpReady } from "./mailer.js";
+import { siteMailer } from "./sitemail.js";
+import { isAdmin } from "./users.js";
 
+// Members' mail leaves from the site's mailbox, so it only ever goes to the
+// member's own address and never carries certificate files or keys.
 export function recipientsFor(user, cert) {
+  if (!isAdmin(user)) return [user.email];
   const extra = user.notify?.extraRecipients || [];
   const list = [user.email, cert?.notifyEmail, ...(Array.isArray(extra) ? extra : String(extra).split(/[,\s]+/))];
   return [...new Set(list.map((e) => String(e || "").trim().toLowerCase()).filter(Boolean))];
 }
 
 export async function notifyUser(user, { subject, text, attachments, to }) {
-  if (!smtpReady(user.smtp || {})) return { skipped: true, reason: "smtp" };
-  const dest = to || recipientsFor(user);
-  return sendMail(user.smtp, { to: dest, subject, text, attachments });
+  const smtp = smtpReady(user.smtp || {}) ? user.smtp : await siteMailer();
+  if (!smtp) return { skipped: true, reason: "smtp" };
+  return sendMail(smtp, { to: to || recipientsFor(user), subject, text, attachments: isAdmin(user) ? attachments : undefined });
 }
 
 export async function notifyIssued(user, cert) {
-  if (user.notify?.onIssue === false) return { skipped: true };
+  if (!isAdmin(user) || user.notify?.onIssue === false) return { skipped: true };
   const mail = issuedEmail(cert);
   return notifyUser(user, { ...mail, attachments: pemAttachments(cert), to: recipientsFor(user, cert) });
 }

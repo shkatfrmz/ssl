@@ -5,13 +5,14 @@ import Home from "./pages/Home.jsx";
 import Generator from "./pages/Generator.jsx";
 import Guide from "./pages/Guide.jsx";
 import Auth from "./pages/Auth.jsx";
+import PasswordPanel from "./components/PasswordPanel.jsx";
 import Vault from "./pages/Vault.jsx";
 import Settings from "./pages/Settings.jsx";
 import Reset from "./pages/Reset.jsx";
 import Admin from "./pages/Admin.jsx";
 
-const PAGES = ["home", "how", "questions", "signin", "signup", "new", "vault", "settings", "accounts"];
-const PRIVATE = ["new", "vault", "settings", "accounts"];
+const PAGES = ["home", "how", "questions", "signin", "signup", "new", "vault", "settings", "password", "accounts"];
+const PRIVATE = ["new", "vault", "settings", "password", "accounts"];
 
 function readHash() {
   const [path, query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
@@ -39,7 +40,10 @@ function Shell() {
 
   let page = route.page || (user ? "new" : "home");
   if (user && (page === "signin" || page === "signup")) page = "new";
-  if (page === "accounts" && user && user.role !== "admin") page = "new";
+  const admin = user?.role === "admin";
+  if (user && !admin && page === "accounts") page = "new";
+  if (user && !admin && page === "settings") page = "password";
+  if (admin && page === "password") page = "settings";
   if (page === "reset" && !route.token) page = "signin";
 
   useEffect(() => {
@@ -62,8 +66,14 @@ function Shell() {
               <>
                 <NavLink to="new" page={page}>New certificate</NavLink>
                 <NavLink to="vault" page={page}>Vault</NavLink>
-                <NavLink to="settings" page={page}>Settings</NavLink>
-                {user.role === "admin" && <NavLink to="accounts" page={page}>Accounts</NavLink>}
+                {admin ? (
+                  <>
+                    <NavLink to="settings" page={page}>Settings</NavLink>
+                    <NavLink to="accounts" page={page}>Accounts</NavLink>
+                  </>
+                ) : (
+                  <NavLink to="password" page={page}>Password</NavLink>
+                )}
                 <NavLink to="how" page={page}>How it works</NavLink>
                 <button
                   className="btn quiet"
@@ -109,6 +119,12 @@ function Shell() {
         {ready && user && page === "new" && <Generator user={user} />}
         {ready && user && page === "vault" && <Vault user={user} />}
         {ready && user && page === "settings" && <Settings />}
+        {ready && user && page === "password" && (
+          <div className="container page">
+            <h1>Your password</h1>
+            <PasswordPanel />
+          </div>
+        )}
         {ready && user && page === "accounts" && <Admin />}
       </main>
 

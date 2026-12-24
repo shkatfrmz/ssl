@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { listUsers } from "./users.js";
+import { accountFor, listUsers } from "./users.js";
 import { listEveryCert, saveCert, certFromOrder } from "./certs.js";
 import { saveOrder } from "./store.js";
 import { publishChallenges, cleanupChallenges } from "./dns.js";
@@ -20,7 +20,7 @@ function daysLeft(cert) {
 }
 
 export async function listAllCerts() {
-  const users = new Map((await listUsers()).map((user) => [user.id, user]));
+  const users = new Map((await listUsers()).map((user) => [user.id, accountFor(user)]));
   const certs = await listEveryCert();
   return certs
     .filter((cert) => users.has(cert.userId))

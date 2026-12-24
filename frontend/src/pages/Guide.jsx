@@ -5,7 +5,7 @@ const QUESTIONS = [
   ["Does Let’s Encrypt connect to SSLgenro?", "No. They check your domain directly, so the file or DNS record has to be on hosting you control."],
   ["Can I get a wildcard?", "Yes. Enter *.yourshop.com, usually with yourshop.com as well. Wildcards always need a DNS record."],
   ["Where is my private key kept?", "In your vault, so you can download it again. Treat it as a secret, and delete the certificate if you no longer need it."],
-  ["Can it renew by itself?", "Yes, if your domain is on Cloudflare and you add an API token in Settings."],
+  ["Can it renew by itself?", "Not for most accounts. Your vault warns you two weeks ahead, so you can request a new one. The site’s administrator can connect Cloudflare to renew their own certificates."],
   ["Why did my file check fail?", "Often a redirect that drops the path, a CDN page in the way, or the plain and www addresses pointing to different servers."],
   ["What if I forget my password?", "Choose Forgot password when you sign in. If email isn’t set up on this site, ask the administrator to set a new one."],
 ];

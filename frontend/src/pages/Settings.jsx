@@ -1,7 +1,8 @@
 import { useState } from "react";
 import Shield from "../components/Shield.jsx";
 import { useAuth } from "../AuthContext.jsx";
-import { changePassword, saveSettings, setToken, testDns, testMail } from "../api.js";
+import PasswordPanel from "../components/PasswordPanel.jsx";
+import { saveSettings, testDns, testMail } from "../api.js";
 
 const SMTP_PRESETS = {
   gmail: { host: "smtp.gmail.com", port: 587, hint: "Use a Gmail app password, not your normal login." },
@@ -36,11 +37,6 @@ export default function Settings() {
   const [mailError, setMailError] = useState("");
   const [dnsNote, setDnsNote] = useState("");
   const [dnsError, setDnsError] = useState("");
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [nextPassword, setNextPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [passNote, setPassNote] = useState("");
-  const [passError, setPassError] = useState("");
 
   function update(field, value) {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -162,29 +158,6 @@ export default function Settings() {
 
   const presetMeta = SMTP_PRESETS[form.preset] || SMTP_PRESETS.custom;
 
-  const onSavePassword = async (event) => {
-    event.preventDefault();
-    setPassError("");
-    setPassNote("");
-    if (nextPassword !== confirmPassword) {
-      setPassError("Passwords do not match.");
-      return;
-    }
-    setBusy("password");
-    try {
-      const data = await changePassword({ currentPassword, password: nextPassword });
-      if (data.token) setToken(data.token);
-      setCurrentPassword("");
-      setNextPassword("");
-      setConfirmPassword("");
-      setPassNote("Password changed. You’ve been signed out everywhere else.");
-    } catch (err) {
-      setPassError(err.message);
-    } finally {
-      setBusy("");
-    }
-  };
-
   return (
     <div className="container page">
       <h1>Settings</h1>
@@ -194,8 +167,8 @@ export default function Settings() {
           <Shield size={52} mark="list" />
           <h2 className="small">Email</h2>
           <p className="muted">
-            Sends your reminders and new certificates.
-            {user?.role === "admin" && " As administrator, your mailbox also sends password resets for everyone."}
+            Sends your certificates and reminders. It’s also the site’s mailbox, so expiry reminders and password resets
+            for every member come from it.
           </p>
           <p className="hint">{smtp.configured ? "Connected." : "Not connected, so no email is sent yet."}</p>
         </div>
@@ -337,38 +310,7 @@ export default function Settings() {
         </form>
       </section>
 
-      <section className="panel setting">
-        <div className="stack tight">
-          <Shield size={52} mark="lock" />
-          <h2 className="small">Password</h2>
-          <p className="muted">Changing it signs you out everywhere else.</p>
-        </div>
-        <form onSubmit={onSavePassword}>
-          {[
-            ["currentPassword", "Current password", currentPassword, setCurrentPassword, "current-password"],
-            ["nextPassword", "New password", nextPassword, setNextPassword, "new-password"],
-            ["confirmPassword", "New password again", confirmPassword, setConfirmPassword, "new-password"],
-          ].map(([id, label, value, set, autoComplete]) => (
-            <div className="field" key={id}>
-              <label htmlFor={id}>{label}</label>
-              <input
-                id={id}
-                type="password"
-                required
-                minLength={id === "currentPassword" ? undefined : 8}
-                autoComplete={autoComplete}
-                value={value}
-                onChange={(e) => set(e.target.value)}
-              />
-            </div>
-          ))}
-          {passError && <p className="banner warn" role="alert">{passError}</p>}
-          {passNote && <p className="banner ok" role="status">{passNote}</p>}
-          <div className="actions">
-            <button className="btn primary" type="submit" disabled={Boolean(busy)}>Change password</button>
-          </div>
-        </form>
-      </section>
+      <PasswordPanel />
     </div>
   );
 }

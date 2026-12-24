@@ -95,10 +95,67 @@ test("account and certificate flow", async () => {
   assert.equal((await call("POST", "/api/auth/login", { body: { email: "a@b.co", password: "password1" } })).status, 401);
 });
 
-test("password reset never uses another user's mailbox or reveals accounts", async () => {
+test("only administrators can use settings", async () => {
   const login = await call("POST", "/api/auth/login", { body: { email: "c@d.co", password: "password2" } });
+  const token = login.data.token;
+  assert.equal(login.data.user.emailReady, false);
   const smtp = { host: "127.0.0.1", port: 1, username: "c", password: "p", fromEmail: "c@d.co" };
-  await call("PATCH", "/api/settings", { token: login.data.token, body: { smtp } });
+  assert.equal((await call("PATCH", "/api/settings", { token, body: { smtp } })).status, 403);
+  for (const [method, path] of [["GET", ""], ["POST", "/test-mail"], ["POST", "/test-dns"]]) {
+    assert.equal((await call(method, `/api/settings${path}`, { token })).status, 403);
+  }
+  const order = await call("POST", "/api/orders", { token, body: { domains: "example.com", agreeTos: true, autoRenew: true } });
+  assert.equal(order.data.autoRenew, false);
+  const change = await call("POST", "/api/auth/password", { token, body: { currentPassword: "password2", password: "password4" } });
+  assert.equal(change.status, 200);
+  await call("POST", "/api/auth/password", { token: change.data.token, body: { currentPassword: "password4", password: "password2" } });
+});
+
+test("settings a member saved earlier are ignored", async () => {
+  const { accountFor } = await import("../backend/src/users.js");
+  const old = { id: "x", role: "user", smtp: { host: "h", password: "p" }, dns: { provider: "cloudflare", token: "t" } };
+  assert.deepEqual([accountFor(old).smtp, accountFor(old).dns], [{}, { provider: "none" }]);
+  const admin = { ...old, role: "admin" };
+  assert.equal(accountFor(admin), admin);
+});
+
+test("members are mailed from the site's mailbox, at their own address, without files", async () => {
+  const { createServer: tcp } = await import("node:net");
+  let mail = "";
+  const smtpServer = tcp((socket) => {
+    let inData = false;
+    socket.write("220 test\r\n");
+    socket.on("data", (chunk) => {
+      const text = chunk.toString();
+      mail += text;
+      if (inData) {
+        if (text.includes("\r\n.\r\n")) { inData = false; socket.write("250 ok\r\n"); }
+        return;
+      }
+      if (/^DATA/m.test(text)) { inData = true; socket.write("354 go\r\n"); }
+      else socket.write(/^QUIT/m.test(text) ? "221 bye\r\n" : "250 ok\r\n");
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise((r) => smtpServer.listen(0, "127.0.0.1", r));
+  Object.assign(process.env, { SMTP_HOST: "127.0.0.1", SMTP_PORT: String(smtpServer.address().port), SMTP_FROM: "site@b.co", SMTP_STARTTLS: "0" });
+  try {
+    const { notifyExpiry, notifyRenewed, notifyIssued } = await import("../backend/src/notify.js");
+    const member = { role: "user", email: "m@b.co", smtp: {}, notify: { extraRecipients: ["other@b.co"] } };
+    const cert = { domains: ["yourshop.com"], notifyEmail: "victim@b.co", privateKey: "SECRETKEY", certificate: "C", chain: "C", notAfter: new Date().toUTCString() };
+    assert.equal((await notifyIssued(member, cert)).skipped, true);
+    await notifyExpiry(member, cert, 5);
+    await notifyRenewed(member, cert);
+    assert.match(mail, /RCPT TO:<m@b\.co>/);
+    assert.doesNotMatch(mail, /victim|other@|SECRETKEY|filename=/);
+    assert.ok(!mail.includes(Buffer.from("SECRETKEY").toString("base64")));
+  } finally {
+    for (const k of ["SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_STARTTLS"]) delete process.env[k];
+    smtpServer.close();
+  }
+});
+
+test("password reset does not reveal accounts", async () => {
   const known = await call("POST", "/api/auth/forgot", { body: { email: "a@b.co" } });
   const unknown = await call("POST", "/api/auth/forgot", { body: { email: "nobody@b.co" } });
   assert.equal(known.status, 503);
