@@ -20,6 +20,14 @@ export function daysUntil(value) {
 
 export const EXPIRY_WARNING_DAYS = 14;
 
+// Let's Encrypt sets how long certificates last and has announced these cuts:
+// https://letsencrypt.org/2025/12/02/from-90-to-45.html
+export function certificateLife(now = Date.now()) {
+  if (now >= Date.UTC(2028, 1, 16)) return { days: "45 days", about: "about 6 weeks" };
+  if (now >= Date.UTC(2027, 1, 10)) return { days: "64 days", about: "about 2 months" };
+  return { days: "90 days", about: "3 months" };
+}
+
 export function statusOf(cert) {
   const days = daysUntil(cert.notAfter);
   if (cert.deletedAt) return ["Deleted", "off"];

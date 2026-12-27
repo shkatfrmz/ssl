@@ -10,6 +10,7 @@ import Vault from "./pages/Vault.jsx";
 import Settings from "./pages/Settings.jsx";
 import Reset from "./pages/Reset.jsx";
 import Admin from "./pages/Admin.jsx";
+import { certificateLife } from "./util.js";
 import Dashboard from "./pages/Dashboard.jsx";
 
 const PAGES = ["home", "how", "questions", "signin", "signup", "new", "vault", "settings", "password", "accounts", "dashboard"];
@@ -181,7 +182,7 @@ function Shell() {
             SSLgenro
           </span>
           <p>
-            Certificates are signed by Let’s Encrypt and last 90 days. SSLgenro is not affiliated with Let’s Encrypt or
+            Certificates are signed by Let’s Encrypt and last {certificateLife().days}. SSLgenro is not affiliated with Let’s Encrypt or
             ISRG.
           </p>
         </div>

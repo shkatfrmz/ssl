@@ -1,4 +1,5 @@
 import Shield from "../components/Shield.jsx";
+import { certificateLife } from "../util.js";
 
 const STEPS = [
   ["Name your site", "Enter up to ten addresses for one certificate, such as yourdomain.com and www.yourdomain.com."],
@@ -19,6 +20,7 @@ const KINDS = [
 ];
 
 export default function Home({ signedIn }) {
+  const life = certificateLife();
   const start = signedIn ? "#new" : "#signup";
   return (
     <>
@@ -29,6 +31,10 @@ export default function Home({ signedIn }) {
             <p className="lede">
               Issued by Let’s Encrypt for any domain you control. We walk you through proving it’s yours, then keep the
               certificate safe in your vault.
+            </p>
+            <p>
+              <strong>Each certificate is valid for {life.days} ({life.about}).</strong> Request a new one here before it
+              runs out.
             </p>
             <div className="actions">
               <a className="btn primary" href={start}>Get a certificate</a>
@@ -46,7 +52,7 @@ export default function Home({ signedIn }) {
               <Shield size={74} />
               <div>
                 <strong>yourdomain.com is protected</strong>
-                <span>Signed by Let’s Encrypt. Valid for 90 days.</span>
+                <span>Signed by Let’s Encrypt. Valid for {life.days}.</span>
               </div>
             </div>
           </div>
@@ -148,7 +154,7 @@ export default function Home({ signedIn }) {
           <div className="stack">
             <h2>Never caught out by an expiry date</h2>
             <p className="lede">
-              Certificates last 90 days. Your vault shows when each one runs out and warns you two weeks ahead, so you
+              Certificates last {life.days}. Your vault shows when each one runs out and warns you two weeks ahead, so you
               have time to request a new one.
             </p>
             <div className="actions">

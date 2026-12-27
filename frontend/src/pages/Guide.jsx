@@ -1,7 +1,11 @@
 import Shield from "../components/Shield.jsx";
+import { certificateLife } from "../util.js";
+
+const life = certificateLife();
 
 const QUESTIONS = [
   ["Is it a real Let’s Encrypt certificate?", "Yes. SSLgenro uses their live service. Only example.com gives a sample, so you can try every step without a domain."],
+  ["How long does a certificate last?", `${life.days} (${life.about}). Let’s Encrypt sets this for every certificate it issues, so it can’t be made longer. Request a new one here before it runs out and install it the same way.`],
   ["Does Let’s Encrypt connect to SSLgenro?", "No. They check your domain directly, so the file or DNS record has to be on hosting you control."],
   ["Can I get a wildcard?", "Yes. Enter *.yourdomain.com, usually with yourdomain.com as well. Wildcards always need a DNS record."],
   ["Where is my private key kept?", "In your vault, so you can download it again. Treat it as a secret, and delete the certificate if you no longer need it."],
@@ -51,6 +55,7 @@ export default function Guide() {
                   You get the certificate, full chain and private key. Add them in your hosting panel or web server.
                   Keep the key secret.
                 </p>
+                <p>It’s valid for {life.days} ({life.about}). Before then, request a new one and install it the same way.</p>
               </div>
               <img className="rounded" src="/images/glass-shield.webp" width="1024" height="1024" loading="lazy" alt="" />
             </li>

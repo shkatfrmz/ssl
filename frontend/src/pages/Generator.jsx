@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { checkOrder, createOrder, issueOrder } from "../api.js";
+import { certificateLife } from "../util.js";
 import ChallengeStep from "../components/ChallengeStep.jsx";
 import ResultStep from "../components/ResultStep.jsx";
 
@@ -102,6 +103,7 @@ export default function Generator({ user }) {
     setForm({ ...INITIAL, email: user?.email || "" });
   }
 
+  const life = certificateLife();
   const admin = user?.role === "admin";
   const cloudflare = Boolean(user?.dns?.configured);
 
@@ -230,6 +232,9 @@ export default function Generator({ user }) {
                   </span>
                 </label>
               </div>
+              <p className="banner ok">
+                Your certificate will be valid for {life.days} ({life.about}). Let’s Encrypt sets this limit.
+              </p>
               <div className="actions">
                 <button className="btn primary" type="submit" disabled={Boolean(busy)}>Continue</button>
               </div>
