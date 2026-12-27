@@ -431,19 +431,22 @@ export class AcmeClient {
     throw Object.assign(new Error(`Timed out waiting for ${this.provider.name} to validate ownership.`), { status: 504 });
   }
 
-  async issueCertificate(orderUrl, domains) {
+  // With a csr the private key stays with whoever made it, and we never see it.
+  async issueCertificate(orderUrl, domains, csr = null) {
     let order = await this.getOrder(orderUrl);
     if (order.status !== "ready" && order.status !== "valid") {
       order = await this.waitReady(orderUrl);
     }
-    // Google gives RSA certificates 90 days but ECDSA ones only 60.
-    const { privateKey } =
-      this.ca === "google"
-        ? generateKeyPairSync("rsa", { modulusLength: 2048 })
-        : generateKeyPairSync("ec", { namedCurve: "P-256" });
-    const keyPem = privateKey.export({ type: "pkcs8", format: "pem" });
-    const csrDer = createCsrDer(domains, keyPem);
-    const csr = b64url(csrDer);
+    let keyPem = null;
+    if (!csr) {
+      // Google gives RSA certificates 90 days but ECDSA ones only 60.
+      const { privateKey } =
+        this.ca === "google"
+          ? generateKeyPairSync("rsa", { modulusLength: 2048 })
+          : generateKeyPairSync("ec", { namedCurve: "P-256" });
+      keyPem = privateKey.export({ type: "pkcs8", format: "pem" });
+      csr = b64url(createCsrDer(domains, keyPem));
+    }
     const { res, data } = await this.post(order.finalize, { csr });
     if (!res.ok) {
       throw Object.assign(new Error(data?.detail || "Could not finalize the certificate order."), { status: 502, data });
@@ -463,14 +466,13 @@ export class AcmeClient {
     const certUrl = current.certificate;
     this.lastCertificateUrl = certUrl;
     const { text } = await this.post(certUrl, undefined, { accept: "application/pem-certificate-chain" });
-    return this.packCertificate(text, privateKey, domains);
+    return this.packCertificate(text, keyPem, domains);
   }
 
-  packCertificate(chainPem, privateKey, domains) {
+  packCertificate(chainPem, privateKeyPem, domains) {
     const blocks = chainPem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
     const leaf = blocks[0] || "";
     const intermediate = blocks.slice(1).join("\n");
-    const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" });
     let notAfter = null;
     let issuer = null;
     try {

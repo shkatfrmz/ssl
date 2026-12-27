@@ -13,6 +13,7 @@ const RULES = {
   resetIp: [10, HOUR],
   orderUser: [20, HOUR],
   mailUser: [10, HOUR],
+  apiUser: [300, HOUR],
   // Google allows the site 100 new requests an hour; the rest is for renewals.
   googleSite: [80, HOUR],
   // It also allows 300 new ownership checks an hour, one for each name.

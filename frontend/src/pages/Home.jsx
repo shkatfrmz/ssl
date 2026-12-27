@@ -155,10 +155,11 @@ export default function Home({ signedIn, google }) {
             <h2>Never caught out by an expiry date</h2>
             <p className="lede">
               Certificates last {life.days}. Your vault shows when each one runs out and warns you two weeks ahead, so you
-              have time to request a new one.
+              have time to request a new one. Or let your server renew them by itself.
             </p>
             <div className="actions">
               <a className="btn primary" href={start}>{signedIn ? "New certificate" : "Create account"}</a>
+              <a className="btn outline" href="#automate">Renew automatically</a>
             </div>
           </div>
         </div>

@@ -188,3 +188,59 @@ test("up to 100 names, and wildcards that make a name redundant", async () => {
   assert.match(redundant.data.error, /already covers www\.wild\.com/);
   assert.equal((await order(token, "wild.com, *.wild.com, a.b.wild.com", { verificationType: "dns" })).status, 201);
 });
+
+test("API keys work on the API only, and private keys can stay with the caller", async () => {
+  const token = await join2("script@real.co");
+  const made = await call("POST", "/api/keys", token, { name: "Server" });
+  assert.equal(made.status, 201);
+  const { key } = made.data;
+  assert.equal(made.data.keys[0].lastUsedAt, null);
+  const kv = await import("../backend/src/kv.js");
+  assert.ok(!JSON.stringify(await kv.list("apikeys")).includes(key));
+
+  for (const path of ["/api/certs", "/api/keys", "/api/auth/me", "/api/settings", "/api/admin/users"]) {
+    assert.equal((await call("GET", path, key)).status, 401, path);
+  }
+  assert.equal((await call("GET", "/api/v1/certificates", token)).status, 401);
+  assert.equal((await call("GET", "/api/v1/certificates", `${key}x`)).status, 401);
+
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { createCsrDer } = await import("../backend/src/csr.js");
+  const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" });
+  const csr = `-----BEGIN CERTIFICATE REQUEST-----\n${createCsrDer(["api.com"], pem).toString("base64")}\n-----END CERTIFICATE REQUEST-----\n`;
+  const start = (extra) => call("POST", "/api/v1/orders", key, { domains: ["api.com"], agreeTos: true, ...extra });
+  assert.equal((await start({ agreeTos: "no" })).status, 400);
+  assert.equal((await start({ provider: "other" })).status, 400);
+  assert.equal((await start({ csr: "junk" })).status, 400);
+  assert.equal((await start({ domains: ["example.com"] })).status, 400);
+
+  const first = await start({ csr });
+  assert.equal(first.status, 201);
+  assert.match(first.data.challenges[0].path, /^\/\.well-known\/acme-challenge\//);
+  const issued = await call("POST", `/api/v1/orders/${first.data.id}/issue`, key);
+  assert.equal(issued.status, 200, JSON.stringify(issued.data));
+  assert.equal(issued.data.privateKey, null);
+
+  const second = await start({});
+  const own = await call("POST", `/api/v1/orders/${second.data.id}/issue`, key);
+  assert.match(own.data.privateKey, /PRIVATE KEY/);
+  const list = (await call("GET", "/api/v1/certificates", key)).data.certificates;
+  assert.deepEqual(list.map((c) => c.status).sort(), ["active", "replaced"]);
+
+  const other = await join2("nosy@real.co");
+  const otherKey = (await call("POST", "/api/keys", other, { name: "x" })).data.key;
+  for (const path of [`orders/${first.data.id}`, `certificates/${first.data.id}`]) {
+    assert.equal((await call("GET", `/api/v1/${path}`, otherKey)).status, 404);
+  }
+  const id = (await call("GET", "/api/keys", token)).data.keys[0].id;
+  assert.equal((await call("DELETE", `/api/keys/${id}`, other)).status, 404);
+
+  // Suspending stops the key at once; deleting it stops it for good.
+  const { setSuspended } = await import("../backend/src/moderation.js");
+  const userId = (await call("GET", "/api/auth/me", token)).data.user.id;
+  await setSuspended(userId, true);
+  assert.equal((await call("GET", "/api/v1/certificates", key)).status, 403);
+  await setSuspended(userId, false);
+  assert.equal((await call("DELETE", `/api/keys/${id}`, token)).data.keys.length, 0);
+  assert.equal((await call("GET", "/api/v1/certificates", key)).status, 401);
+});

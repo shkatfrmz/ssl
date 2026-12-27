@@ -112,6 +112,18 @@ export function setGoogleEnabled(enabled) {
   return request("/api/settings/google", { method: "PATCH", body: JSON.stringify({ enabled }) });
 }
 
+export function listApiKeys() {
+  return request("/api/keys");
+}
+
+export function createApiKey(name) {
+  return request("/api/keys", { method: "POST", body: JSON.stringify({ name }) });
+}
+
+export function deleteApiKey(id) {
+  return request(`/api/keys/${id}`, { method: "DELETE" });
+}
+
 export function renewCert(id) {
   return request(`/api/certs/${id}/renew`, { method: "POST", body: "{}" });
 }

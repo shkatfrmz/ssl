@@ -43,7 +43,8 @@ Optional environment on the API:
 7. Accounts lets administrators reset passwords, suspend members and block websites. A block covers the name and everything under it.
 8. Settings are for administrators only. There, store SMTP (Gmail app password, Office 365, or Postfix) so issue and expiry mail is sent
 9. Optional: connect Google Trust Services in Settings to offer it next to Let's Encrypt. The setup key is used once and never stored.
-10. Optional: store a Cloudflare Zone DNS Edit token so DNS-01 certificates auto-renew without a second TXT step
+10. Automate gives each account API keys, plus scripts for Linux (`sslgenro.sh`) and Windows (`sslgenro.ps1`) that request and renew certificates. The API lives under `/api/v1`.
+11. Optional: store a Cloudflare Zone DNS Edit token so DNS-01 certificates auto-renew without a second TXT step
 
 Issued certificates and expiry reminders are emailed only after SMTP is saved. Let's Encrypt always re-validates on renew; unattended DNS-01 renew publishes `_acme-challenge` TXT records through Cloudflare, then removes them.
 

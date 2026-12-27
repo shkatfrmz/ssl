@@ -50,6 +50,8 @@ import {
   setSuspended,
 } from "./moderation.js";
 import { pool } from "./pool.js";
+import { createApiKey, deleteApiKey, listApiKeys } from "./apikeys.js";
+import { handleV1 } from "./api-v1.js";
 import { runMaintenance, renewCertificate } from "./renew.js";
 import { publishChallenges, cleanupChallenges, verifyCloudflare } from "./dns.js";
 
@@ -68,12 +70,21 @@ function json(res, status, body, extraHeaders = {}) {
   res.end(payload);
 }
 
+// Forms are for shell scripts using the API, which send a key and no cookies.
+// Elsewhere only JSON is read, so another website's form can't act for a visitor.
+function parseBody(req, raw) {
+  if (!raw) return {};
+  const form = String(req.headers["content-type"] || "").startsWith("application/x-www-form-urlencoded");
+  if (form && String(req.url).startsWith("/api/v1/")) return Object.fromEntries(new URLSearchParams(raw));
+  return JSON.parse(raw);
+}
+
 // Vercel may parse the body before the handler runs and expose it as req.body.
 function preparsedBody(req) {
   if (!("body" in req)) return undefined;
   try {
     const body = req.body;
-    if (typeof body === "string" || Buffer.isBuffer(body)) return body.length ? JSON.parse(String(body)) : {};
+    if (typeof body === "string" || Buffer.isBuffer(body)) return parseBody(req, String(body));
     return body ?? (req.readableEnded ? {} : undefined);
   } catch {
     throw Object.assign(new Error("Invalid JSON body."), { status: 400 });
@@ -102,7 +113,7 @@ function readStream(req) {
       const raw = Buffer.concat(chunks).toString("utf8");
       if (!raw) return resolve({});
       try {
-        resolve(JSON.parse(raw));
+        resolve(parseBody(req, raw));
       } catch {
         reject(Object.assign(new Error("Invalid JSON body."), { status: 400 }));
       }
@@ -441,11 +452,17 @@ async function handleMe(req, res) {
 }
 
 async function handleCreate(req, res, user) {
-  const body = await readBody(req);
+  return json(res, 201, publicOrder(await openOrder(user, await readBody(req))));
+}
+
+async function openOrder(user, body, { source = "web", csr = null } = {}) {
   await limit("orderUser", user.id);
   const domains = parseDomains(body.domains || body.domainName || "");
   assertDomains(domains);
   const demo = isDemoRequest(domains, body.demo);
+  if (demo && source === "api") {
+    throw Object.assign(new Error("The API issues real certificates. Use a domain you control."), { status: 400 });
+  }
   const contactEmail = String(body.email || user.email).trim().toLowerCase();
   assertEmail(contactEmail, { strictContact: !demo });
   const verificationType = needsDns(domains, body.verificationType === "dns" ? "dns" : "http") ? "dns" : "http";
@@ -476,6 +493,8 @@ async function handleCreate(req, res, user) {
     autoRenew: isAdmin(user) && Boolean(body.autoRenew),
     mode: demo ? "demo" : ACME_MODE,
     ca,
+    source,
+    csr,
     agreedAt: Date.now(),
     demo,
     createdAt: Date.now(),
@@ -485,7 +504,7 @@ async function handleCreate(req, res, user) {
   if (demo) {
     base.challenges = buildDemoChallenges(domains, verificationType);
     await saveOrder(base);
-    return json(res, 201, publicOrder(base));
+    return base;
   }
 
   const client = clientFor(base.email, ACME_MODE, ca);
@@ -503,15 +522,20 @@ async function handleCreate(req, res, user) {
     }
   }
   await saveOrder(base);
-  return json(res, 201, publicOrder(base, { autoPublished: Boolean(base.autoPublished), autoPublishError: base.autoPublishError || null }));
+  return base;
 }
 
 async function handleCheck(id, res, user) {
+  const { status, body } = await checkOrder(id, user);
+  return json(res, status, body);
+}
+
+async function checkOrder(id, user) {
   const order = await ownedOrder(id, user);
   if (order.demo) {
     order.status = "self_tested";
     await saveOrder(order);
-    return json(res, 200, { ok: true, demo: true, message: "Demo self-test passed. Continue to issue a sample certificate." });
+    return { status: 200, body: { ok: true, demo: true, message: "Demo self-test passed. Continue to issue a sample certificate." } };
   }
   const client = clientFor(order.email, order.mode, order.ca);
   await client.ensureAccount();
@@ -536,23 +560,24 @@ async function handleCheck(id, res, user) {
         )
         .join("\n"),
     });
-    return json(res, 400, {
-      ok: false,
-      message:
-        order.verificationType === "dns"
-          ? "SSLgenro could not see the required TXT records yet. DNS can take a few minutes to propagate."
-          : "SSLgenro could not download the verification file(s). Confirm the file is publicly reachable over HTTP.",
-      failures,
-    });
+    const message =
+      order.verificationType === "dns"
+        ? "SSLgenro could not see the required TXT records yet. DNS can take a few minutes to propagate."
+        : "SSLgenro could not download the verification file(s). Confirm the file is publicly reachable over HTTP.";
+    return { status: 400, body: { ok: false, message, failures } };
   }
   order.status = "self_tested";
   await saveOrder(order);
-  return json(res, 200, { ok: true, message: "Ownership files/records look good. You can issue the certificate." });
+  return { status: 200, body: { ok: true, message: "Ownership files/records look good. You can issue the certificate." } };
 }
 
 async function handleIssue(id, res, user) {
+  return json(res, 200, publicOrder(await issueOrder(id, user)));
+}
+
+async function issueOrder(id, user) {
   const order = await ownedOrder(id, user);
-  if (order.certificate) return json(res, 200, publicOrder(order));
+  if (order.certificate) return order;
 
   if (order.demo) {
     order.certificate = buildDemoCertificate(order.domains);
@@ -561,7 +586,7 @@ async function handleIssue(id, res, user) {
     const stored = certFromOrder(order);
     await saveCert(stored);
     await notifyIssued(user, stored).catch((err) => console.error("issue mail failed", err.message));
-    return json(res, 200, publicOrder(order));
+    return order;
   }
 
   const attempt = { id: order.id, userId: user.id, domains: order.domains };
@@ -572,7 +597,7 @@ async function handleIssue(id, res, user) {
     await client.ensureAccount();
     await client.validateAll(order.challenges);
     await client.waitReady(order.orderUrl);
-    return client.issueCertificate(order.orderUrl, order.domains);
+    return client.issueCertificate(order.orderUrl, order.domains, order.csr);
   });
   order.certificate = certificate;
   order.certificateUrl = certificate.certificateUrl;
@@ -585,7 +610,7 @@ async function handleIssue(id, res, user) {
     await cleanupChallenges(user.dns || {}, order.dnsRecords).catch(() => {});
   }
   await notifyIssued(user, stored).catch((err) => console.error("issue mail failed", err.message));
-  return json(res, 200, publicOrder(order));
+  return order;
 }
 
 async function handleSettings(req, res, user) {
@@ -698,7 +723,24 @@ export async function handler(req, res) {
     if (req.method === "POST" && pathname === "/api/auth/forgot") return await handleForgot(req, res);
     if (req.method === "POST" && pathname === "/api/auth/reset") return await handleReset(req, res);
 
+    if (pathname.startsWith("/api/v1/")) {
+      return await handleV1(req, res, pathname, { json, readBody, openOrder, checkOrder, issueOrder, ownedOrder });
+    }
+
     const user = await requireUser(req);
+
+    if (req.method === "GET" && pathname === "/api/keys") {
+      return json(res, 200, { keys: await listApiKeys(user.id) });
+    }
+    if (req.method === "POST" && pathname === "/api/keys") {
+      const key = await createApiKey(user.id, (await readBody(req)).name);
+      return json(res, 201, { key, keys: await listApiKeys(user.id) });
+    }
+    const keyMatch = pathname.match(/^\/api\/keys\/([0-9a-f-]{36})$/i);
+    if (req.method === "DELETE" && keyMatch) {
+      await deleteApiKey(user.id, keyMatch[1]);
+      return json(res, 200, { keys: await listApiKeys(user.id) });
+    }
 
     if (req.method === "POST" && pathname === "/api/auth/password") {
       return await handleChangePassword(req, res, user);

@@ -211,12 +211,7 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 20px; height: 2
 .account form { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
 .account input { flex: 1 1 180px; width: auto; min-height: 44px; }
 
-@media (max-width: 860px) {
-  .split, .auth, .with-aside, .setting, .questions { grid-template-columns: minmax(0, 1fr); }
-  .walkthrough .flip > :first-child { order: 0; }
-  .auth-photo { min-height: 300px; }
-  .auth-badge { left: 16px; right: 16px; bottom: 16px; font-size: 19px; }
-  .with-aside aside .scene { display: none; }
+@media (max-width: 1100px) {
   .site-header { position: sticky; top: 0; z-index: 20; }
   .header-inner { min-height: 64px; flex-wrap: nowrap; padding-top: 6px; padding-bottom: 6px; }
   .menu-button { display: grid; }
@@ -230,6 +225,14 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 20px; height: 2
   .nav-link { min-height: 50px; padding: 12px 0; font-size: 18px; border-bottom: 1px solid var(--line); }
   .nav-link[aria-current] { border-bottom: 3px solid var(--gold); }
   .nav .btn { margin-top: 16px; min-height: 48px; }
+}
+
+@media (max-width: 860px) {
+  .split, .auth, .with-aside, .setting, .questions { grid-template-columns: minmax(0, 1fr); }
+  .walkthrough .flip > :first-child { order: 0; }
+  .auth-photo { min-height: 300px; }
+  .auth-badge { left: 16px; right: 16px; bottom: 16px; font-size: 19px; }
+  .with-aside aside .scene { display: none; }
 }
 
 @media (max-width: 480px) {
@@ -307,3 +310,18 @@ select { font: inherit; color: inherit; cursor: pointer; }
 .challenge-row { border-top: 1px solid var(--line); }
 .challenge-row summary { padding: 13px 0; font-weight: 600; overflow-wrap: anywhere; }
 .challenge-row .challenge { padding: 4px 0 20px; border-top: 0; }
+.copy-field code { white-space: pre-wrap; }
+.choices.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.setup-steps { display: grid; gap: 28px; margin: 0; padding-left: 24px; list-style: decimal; }
+.setup-steps li { min-width: 0; padding-left: 4px; }
+.setup-steps li::marker { font-weight: 700; }
+.setup-steps li > * + * { margin-top: 12px; }
+.setup-steps h3 { font: 600 18px/1.4 var(--body); }
+.reference { display: grid; margin: 0; }
+.reference > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+.reference dt { font: 14px/1.6 var(--mono); overflow-wrap: anywhere; }
+.reference dd { margin: 0; }
+.blocks li .hint { font-weight: 400; }
+@media (max-width: 640px) {
+  .choices.three, .reference > div { grid-template-columns: minmax(0, 1fr); }
+}

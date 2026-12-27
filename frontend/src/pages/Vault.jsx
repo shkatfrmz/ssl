@@ -166,6 +166,7 @@ export default function Vault({ user }) {
                       <Names domains={cert.domains} />
                       <span className="hint">{noteFor(cert)}</span>
                       {cert.ca === "google" && <span className="hint">Google Trust Services</span>}
+                      {cert.source === "api" && <span className="hint">Requested by a script</span>}
                     </th>
                     <td data-label="Status"><span className={`tag ${tone}`}>{label}</span></td>
                     <td data-label="Expires">{cert.status === "revoked" ? "No longer valid" : formatDate(cert.notAfter)}</td>
@@ -196,9 +197,11 @@ export default function Vault({ user }) {
             <button className="btn primary" type="button" onClick={() => download(`${detail.domains[0]}-fullchain.pem`, detail.chain || "")}>
               Download full chain
             </button>
-            <button className="btn primary" type="button" onClick={() => download(`${detail.domains[0]}.key`, detail.privateKey || "")}>
-              Download private key
-            </button>
+            {detail.privateKey && (
+              <button className="btn primary" type="button" onClick={() => download(`${detail.domains[0]}.key`, detail.privateKey)}>
+                Download private key
+              </button>
+            )}
             <button className="btn quiet" type="button" onClick={() => download(`${detail.domains[0]}.crt`, detail.certificate || "")}>
               Download certificate only
             </button>
@@ -213,6 +216,9 @@ export default function Vault({ user }) {
               Close
             </button>
           </div>
+          {!detail.privateKey && (
+            <p className="muted">The private key was made on your server and stays there. We don’t have a copy.</p>
+          )}
           <textarea readOnly value={detail.certificate || ""} spellCheck="false" aria-label="Certificate text" />
         </section>
       )}

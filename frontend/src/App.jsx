@@ -9,12 +9,13 @@ import PasswordPanel from "./components/PasswordPanel.jsx";
 import Vault from "./pages/Vault.jsx";
 import Settings from "./pages/Settings.jsx";
 import Reset from "./pages/Reset.jsx";
+import Automate from "./pages/Automate.jsx";
 import Admin from "./pages/Admin.jsx";
 import { siteInfo } from "./api.js";
 import { certificateLife } from "./util.js";
 import Dashboard from "./pages/Dashboard.jsx";
 
-const PAGES = ["home", "how", "questions", "signin", "signup", "new", "vault", "settings", "password", "accounts", "dashboard"];
+const PAGES = ["home", "how", "questions", "signin", "signup", "new", "vault", "settings", "password", "accounts", "dashboard", "automate"];
 const PRIVATE = ["new", "vault", "settings", "password", "accounts", "dashboard"];
 
 function readHash() {
@@ -127,6 +128,7 @@ function Shell() {
                 ) : (
                   <NavLink to="password" page={page}>Password</NavLink>
                 )}
+                <NavLink to="automate" page={page}>Automate</NavLink>
                 <NavLink to="how" page={page}>How it works</NavLink>
                 <button
                   className="btn quiet"
@@ -143,6 +145,7 @@ function Shell() {
               </>
             ) : (
               <>
+                <NavLink to="automate" page={page}>Automate</NavLink>
                 <NavLink to="how" page={page}>How it works</NavLink>
                 <NavLink to="questions" page={page}>Questions</NavLink>
                 <NavLink to="signin" page={page}>Sign in</NavLink>
@@ -156,6 +159,7 @@ function Shell() {
       <main>
         {page === "home" && <Home google={google} signedIn={Boolean(user)} />}
         {(page === "how" || page === "questions") && <Guide google={google} />}
+        {page === "automate" && (ready ? <Automate user={user} google={google} /> : null)}
         {page === "reset" && (
           <Reset
             token={route.token}
