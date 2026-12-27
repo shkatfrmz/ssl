@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { connect as tlsConnect } from "node:tls";
 import { createConnection } from "node:net";
 
@@ -11,41 +12,62 @@ export function smtpPreset(name) {
   return { ...(PRESETS[name] || PRESETS.custom) };
 }
 
+// Header text is split so that no encoded piece passes the 75 character limit.
 function encodeUtf8(str) {
-  return `=?UTF-8?B?${Buffer.from(String(str), "utf8").toString("base64")}?=`;
-}
-
-function wrapBase64(b64) {
-  return String(b64).replace(/(.{76})/g, "$1\r\n");
-}
-
-function buildMime({ from, to, subject, text, attachments = [] }) {
-  const boundary = `sslgenro-${Date.now().toString(36)}`;
-  const toList = Array.isArray(to) ? to.join(", ") : to;
-  const headers = [
-    `From: ${from}`,
-    `To: ${toList}`,
-    `Subject: ${encodeUtf8(subject)}`,
-    "MIME-Version: 1.0",
-    `Content-Type: multipart/mixed; boundary="${boundary}"`,
-  ];
-  const parts = [];
-  parts.push(`--${boundary}`);
-  parts.push("Content-Type: text/plain; charset=utf-8");
-  parts.push("Content-Transfer-Encoding: 8bit");
-  parts.push("");
-  parts.push(text.replace(/\n/g, "\r\n"));
-  for (const file of attachments) {
-    parts.push(`--${boundary}`);
-    parts.push(`Content-Type: application/octet-stream; name="${file.filename}"`);
-    parts.push("Content-Transfer-Encoding: base64");
-    parts.push(`Content-Disposition: attachment; filename="${file.filename}"`);
-    parts.push("");
-    parts.push(wrapBase64(Buffer.from(file.content, "utf8").toString("base64")));
+  const pieces = [];
+  let piece = "";
+  for (const char of String(str)) {
+    if (Buffer.byteLength(piece + char) > 42) {
+      pieces.push(piece);
+      piece = "";
+    }
+    piece += char;
   }
-  parts.push(`--${boundary}--`);
-  parts.push("");
-  return `${headers.join("\r\n")}\r\n\r\n${parts.join("\r\n")}`;
+  pieces.push(piece);
+  return pieces.map((p) => `=?UTF-8?B?${Buffer.from(p, "utf8").toString("base64")}?=`).join("\r\n ");
+}
+
+function base64Lines(content) {
+  return Buffer.from(content, "utf8").toString("base64").replace(/(.{76})(?=.)/g, "$1\r\n");
+}
+
+function textPart(type, content) {
+  return [`Content-Type: ${type}; charset=utf-8`, "Content-Transfer-Encoding: base64", "", base64Lines(content)];
+}
+
+export function buildMime({ from, fromEmail, to, subject, text, html, attachments = [] }) {
+  const id = randomUUID();
+  const mixed = `mixed-${id}`;
+  const alternative = `alternative-${id}`;
+  const lines = [
+    `From: ${from}`,
+    `To: ${Array.isArray(to) ? to.join(", ") : to}`,
+    `Subject: ${encodeUtf8(subject)}`,
+    `Date: ${new Date().toUTCString().replace("GMT", "+0000")}`,
+    `Message-ID: <${id}@${fromEmail.split("@")[1] || "sslgenro.local"}>`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/mixed; boundary="${mixed}"`,
+    "",
+    `--${mixed}`,
+    `Content-Type: multipart/alternative; boundary="${alternative}"`,
+    "",
+    `--${alternative}`,
+    ...textPart("text/plain", text),
+  ];
+  if (html) lines.push(`--${alternative}`, ...textPart("text/html", html));
+  lines.push(`--${alternative}--`);
+  for (const file of attachments) {
+    lines.push(
+      `--${mixed}`,
+      `Content-Type: application/octet-stream; name="${file.filename}"`,
+      "Content-Transfer-Encoding: base64",
+      `Content-Disposition: attachment; filename="${file.filename}"`,
+      "",
+      base64Lines(file.content)
+    );
+  }
+  lines.push(`--${mixed}--`, "");
+  return lines.join("\r\n");
 }
 
 function readReply(socket) {
@@ -133,7 +155,7 @@ export function smtpReady(smtp = {}) {
   return (smtp.preset || "custom") === "custom";
 }
 
-export async function sendMail(smtp, { to, subject, text, attachments = [] }) {
+export async function sendMail(smtp, { to, subject, text, html, attachments = [] }) {
   const preset = smtpPreset(smtp.preset || "custom");
   const host = smtp.host || preset.host;
   const port = Number(smtp.port || preset.port || 587);
@@ -170,7 +192,7 @@ export async function sendMail(smtp, { to, subject, text, attachments = [] }) {
   }
   await command(socket, "DATA", [354]);
   const fromHeader = smtp.fromName ? `${encodeUtf8(smtp.fromName)} <${fromEmail}>` : fromEmail;
-  const mime = buildMime({ from: fromHeader, to: recipients, subject, text, attachments });
+  const mime = buildMime({ from: fromHeader, fromEmail, to: recipients, subject, text, html, attachments });
   socket.write(`${mime.replace(/^\./gm, "..")}\r\n.\r\n`);
   await command(socket, null, [250]);
   try {
@@ -180,101 +202,4 @@ export async function sendMail(smtp, { to, subject, text, attachments = [] }) {
   }
   socket.end();
   return { ok: true, to: recipients };
-}
-
-export function issuedEmail(cert) {
-  const names = cert.domains.join(", ");
-  return {
-    subject: `SSLgenro: certificate issued for ${names}`,
-    text: [
-      "A certificate was issued for:",
-      names,
-      "",
-      cert.notAfter ? `Valid until: ${cert.notAfter}` : "",
-      "",
-      "The certificate, private key, and full chain are attached.",
-      "Install them on your edge and keep the private key secret.",
-      "",
-      "SSLgenro",
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  };
-}
-
-export function expiryEmail(cert, days) {
-  const names = cert.domains.join(", ");
-  return {
-    subject: `SSLgenro: certificate for ${names} expires in ${days} day${days === 1 ? "" : "s"}`,
-    text: [
-      `Your certificate for ${names} expires on ${cert.notAfter || "the listed date"}.`,
-      "",
-      cert.autoRenew
-        ? "Auto-renew is enabled. SSLgenro will attempt unattended renewal if DNS API credentials are stored."
-        : "Auto-renew is off. Sign in to SSLgenro and issue a replacement before expiry.",
-      "",
-      "SSLgenro",
-    ].join("\n"),
-  };
-}
-
-export function renewedEmail(cert) {
-  const names = cert.domains.join(", ");
-  return {
-    subject: `SSLgenro: certificate renewed for ${names}`,
-    text: [
-      `Your certificate was renewed without a manual DNS/HTTP challenge.`,
-      `Names: ${names}`,
-      cert.notAfter ? `New expiry: ${cert.notAfter}` : "",
-      "",
-      "Replace the previous files on your server with the attachments.",
-      "",
-      "SSLgenro",
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  };
-}
-
-export function resetEmail({ origin, token }) {
-  const link = `${origin.replace(/\/$/, "")}/#reset?token=${token}`;
-  return {
-    subject: "SSLgenro: reset your password",
-    text: [
-      "A password reset was requested for your SSLgenro account.",
-      "",
-      "Open this link within one hour:",
-      link,
-      "",
-      "If you did not request this, ignore the message. Your password stays the same.",
-      "",
-      "SSLgenro",
-    ].join("\n"),
-  };
-}
-
-export function adminResetEmail({ origin, token, adminEmail }) {
-  const link = `${origin.replace(/\/$/, "")}/#reset?token=${token}`;
-  return {
-    subject: "SSLgenro: an administrator reset your password",
-    text: [
-      `An administrator (${adminEmail}) started a password reset for your SSLgenro account.`,
-      "",
-      "Set a new password with this link (valid one hour):",
-      link,
-      "",
-      "If this was unexpected, contact your operator.",
-      "",
-      "SSLgenro",
-    ].join("\n"),
-  };
-}
-
-export function pemAttachments(cert) {
-  const slug = (cert.domains?.[0] || "certificate").replace(/^\*\./, "").replace(/[^a-z0-9.-]/gi, "-");
-  return [
-    { filename: `${slug}.crt`, content: cert.certificate || "" },
-    { filename: `${slug}.key`, content: cert.privateKey || "" },
-    { filename: `${slug}-fullchain.pem`, content: cert.chain || cert.certificate || "" },
-  ].filter((f) => f.content);
 }

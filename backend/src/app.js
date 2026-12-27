@@ -28,7 +28,8 @@ import {
   listUsers,
 } from "./users.js";
 import { saveCert, getCert, listCerts, listLedger, removeCert, publicCert, certFromOrder } from "./certs.js";
-import { sendMail, smtpReady, resetEmail, adminResetEmail } from "./mailer.js";
+import { sendMail, smtpReady } from "./mailer.js";
+import { adminResetEmail, resetEmail, testEmail } from "./emails.js";
 import { createResetToken, consumeResetToken, pruneResets } from "./resets.js";
 import { notifyIssued } from "./notify.js";
 import { clientIp, limit } from "./limits.js";
@@ -599,11 +600,7 @@ async function handleTestMail(req, res, user) {
   }
   await limit("mailUser", user.id);
   const to = user.email;
-  await sendMail(user.smtp, {
-    to,
-    subject: "SSLgenro: SMTP test",
-    text: "SSLgenro can send mail with the SMTP account stored on this profile.\n",
-  });
+  await sendMail(user.smtp, { to, ...testEmail() });
   return json(res, 200, { ok: true, to });
 }
 

@@ -1,4 +1,5 @@
-import { sendMail, issuedEmail, expiryEmail, renewedEmail, pemAttachments, smtpReady } from "./mailer.js";
+import { issuedEmail, expiryEmail, renewedEmail, pemAttachments } from "./emails.js";
+import { sendMail, smtpReady } from "./mailer.js";
 import { siteMailer } from "./sitemail.js";
 import { isAdmin } from "./users.js";
 
@@ -11,10 +12,10 @@ export function recipientsFor(user, cert) {
   return [...new Set(list.map((e) => String(e || "").trim().toLowerCase()).filter(Boolean))];
 }
 
-export async function notifyUser(user, { subject, text, attachments, to }) {
+export async function notifyUser(user, { subject, text, html, attachments, to }) {
   const smtp = smtpReady(user.smtp || {}) ? user.smtp : await siteMailer();
   if (!smtp) return { skipped: true, reason: "smtp" };
-  return sendMail(smtp, { to: to || recipientsFor(user), subject, text, attachments: isAdmin(user) ? attachments : undefined });
+  return sendMail(smtp, { to: to || recipientsFor(user), subject, text, html, attachments: isAdmin(user) ? attachments : undefined });
 }
 
 export async function notifyIssued(user, cert) {
@@ -31,6 +32,6 @@ export async function notifyExpiry(user, cert, days) {
 
 export async function notifyRenewed(user, cert) {
   if (user.notify?.onRenew === false) return { skipped: true };
-  const mail = renewedEmail(cert);
+  const mail = renewedEmail(cert, { attached: isAdmin(user) });
   return notifyUser(user, { ...mail, attachments: pemAttachments(cert), to: recipientsFor(user, cert) });
 }
