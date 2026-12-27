@@ -10,9 +10,10 @@ import Vault from "./pages/Vault.jsx";
 import Settings from "./pages/Settings.jsx";
 import Reset from "./pages/Reset.jsx";
 import Admin from "./pages/Admin.jsx";
+import Dashboard from "./pages/Dashboard.jsx";
 
-const PAGES = ["home", "how", "questions", "signin", "signup", "new", "vault", "settings", "password", "accounts"];
-const PRIVATE = ["new", "vault", "settings", "password", "accounts"];
+const PAGES = ["home", "how", "questions", "signin", "signup", "new", "vault", "settings", "password", "accounts", "dashboard"];
+const PRIVATE = ["new", "vault", "settings", "password", "accounts", "dashboard"];
 
 function readHash() {
   const [path, query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
@@ -38,10 +39,11 @@ function Shell() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  let page = route.page || (user ? "new" : "home");
-  if (user && (page === "signin" || page === "signup")) page = "new";
   const admin = user?.role === "admin";
-  if (user && !admin && page === "accounts") page = "new";
+  const start = admin ? "dashboard" : "new";
+  let page = route.page || (user ? start : "home");
+  if (user && (page === "signin" || page === "signup")) page = start;
+  if (user && !admin && (page === "accounts" || page === "dashboard")) page = "new";
   if (user && !admin && page === "settings") page = "password";
   if (admin && page === "password") page = "settings";
   if (page === "reset" && !route.token) page = "signin";
@@ -64,6 +66,7 @@ function Shell() {
           <nav className="nav" aria-label="Main">
             {user ? (
               <>
+                {admin && <NavLink to="dashboard" page={page}>Dashboard</NavLink>}
                 <NavLink to="new" page={page}>New certificate</NavLink>
                 <NavLink to="vault" page={page}>Vault</NavLink>
                 {admin ? (
@@ -126,6 +129,7 @@ function Shell() {
           </div>
         )}
         {ready && user && page === "accounts" && <Admin />}
+        {ready && user && page === "dashboard" && <Dashboard />}
       </main>
 
       <footer className="site-footer">

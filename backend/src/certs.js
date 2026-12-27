@@ -29,8 +29,35 @@ export function publicCert(cert, { includeSecrets = false } = {}) {
   };
 }
 
+// The ledger keeps one entry for every certificate ever issued, so totals stay
+// right after a member deletes theirs. It never holds certificates or keys.
+function ledgerEntry(cert, deletedAt = null) {
+  return {
+    id: cert.id,
+    userId: cert.userId,
+    domains: cert.domains,
+    demo: Boolean(cert.demo),
+    status: cert.status,
+    issuedAt: cert.createdAt || Date.parse(cert.issuedAt) || null,
+    notAfter: cert.notAfter,
+    autoRenew: Boolean(cert.autoRenew),
+    renewedFrom: cert.renewedFrom || null,
+    renewError: cert.renewError || null,
+    deletedAt,
+  };
+}
+
+export async function listLedger() {
+  const entries = new Map((await kv.list("ledger")).map((row) => [row.id, row.value]));
+  // Covers certificates issued before the ledger existed.
+  for (const cert of await listEveryCert()) entries.set(cert.id, ledgerEntry(cert));
+  return [...entries.values()].sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0));
+}
+
 export async function saveCert(cert) {
   await kv.put("certs", cert.id, cert);
+  // The certificate itself is safe by now, so a failure here must not lose it.
+  await kv.put("ledger", cert.id, ledgerEntry(cert)).catch((err) => console.error("ledger", cert.id, err.message));
   return cert;
 }
 
@@ -47,8 +74,9 @@ export async function listCerts(userId) {
   return certs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-export function removeCert(id) {
-  return kv.del("certs", id);
+export async function removeCert(cert) {
+  await kv.put("ledger", cert.id, ledgerEntry(cert, Date.now()));
+  await kv.del("certs", cert.id);
 }
 
 export function certFromOrder(order) {

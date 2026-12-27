@@ -178,6 +178,33 @@ test("login guessing is limited per account", async () => {
   assert.deepEqual(statuses.slice(10), [429, 429]);
 });
 
+test("administrators see every certificate ever issued, without keys", async () => {
+  const signIn = async (email, password) => (await call("POST", "/api/auth/login", { body: { email, password } })).data.token;
+  const member = await signIn("c@d.co", "password2");
+  const admin = await signIn("a@b.co", "password3");
+  assert.equal((await call("GET", "/api/admin/certs", { token: member })).status, 403);
+
+  const { saveCert } = await import("../backend/src/certs.js");
+  const userId = (await call("GET", "/api/auth/me", { token: member })).data.user.id;
+  const id = "00000000-0000-4000-8000-000000000001";
+  const notAfter = new Date(Date.now() + 5 * 86_400_000).toUTCString();
+  await saveCert({ id, userId, domains: ["yourdomain.com"], status: "revoked", privateKey: "TOPSECRET", certificate: "PEMBODY", chain: "PEMBODY", notAfter, autoRenew: true, createdAt: Date.now() });
+
+  const find = async () => {
+    const { data } = await call("GET", "/api/admin/certs", { token: admin });
+    assert.doesNotMatch(JSON.stringify(data), /TOPSECRET|PEMBODY|passwordHash|PRIVATE KEY/);
+    return data.certs.find((cert) => cert.id === id);
+  };
+  const before = await find();
+  assert.deepEqual([before.owner.email, before.domains, before.notAfter], ["c@d.co", ["yourdomain.com"], notAfter]);
+  assert.equal(before.autoRenew, false);
+  assert.equal(before.deletedAt, null);
+
+  assert.equal((await call("DELETE", `/api/certs/${id}`, { token: member })).status, 200);
+  assert.equal((await call("GET", `/api/certs/${id}`, { token: member })).status, 404);
+  assert.ok((await find()).deletedAt);
+});
+
 test("cron needs the secret", async () => {
   assert.equal((await call("GET", "/api/cron/maintenance")).status, 401);
   assert.equal((await call("GET", "/api/cron/maintenance", { auth: "Bearer cron-secret" })).status, 200);

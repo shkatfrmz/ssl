@@ -116,6 +116,10 @@ export function listUsers() {
   return request("/api/admin/users");
 }
 
+export function listAllCerts() {
+  return request("/api/admin/certs");
+}
+
 export function adminReset(payload) {
   return request("/api/admin/reset", { method: "POST", body: JSON.stringify(payload) });
 }

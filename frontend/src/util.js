@@ -17,3 +17,15 @@ export function daysUntil(value) {
   const time = new Date(value).getTime();
   return Number.isNaN(time) ? null : Math.ceil((time - Date.now()) / 86_400_000);
 }
+
+export const EXPIRY_WARNING_DAYS = 14;
+
+export function statusOf(cert) {
+  const days = daysUntil(cert.notAfter);
+  if (cert.deletedAt) return ["Deleted", "off"];
+  if (cert.status === "revoked") return ["Revoked", "bad"];
+  if (cert.status === "replaced") return ["Replaced", "off"];
+  if (days !== null && days <= 0) return ["Expired", "bad"];
+  if (days !== null && days <= EXPIRY_WARNING_DAYS) return ["Expires soon", "soon"];
+  return ["Active", "good"];
+}

@@ -26,7 +26,7 @@ import {
   accountFor,
   listUsers,
 } from "./users.js";
-import { saveCert, getCert, listCerts, removeCert, publicCert, certFromOrder } from "./certs.js";
+import { saveCert, getCert, listCerts, listLedger, removeCert, publicCert, certFromOrder } from "./certs.js";
 import { sendMail, smtpReady, resetEmail, adminResetEmail } from "./mailer.js";
 import { createResetToken, consumeResetToken, pruneResets } from "./resets.js";
 import { notifyIssued } from "./notify.js";
@@ -345,6 +345,23 @@ async function handleAdminUsers(res, user) {
   return json(res, 200, { users: users.map(publicAccount) });
 }
 
+async function handleAdminCerts(res, user) {
+  await requireAdmin(user);
+  const [ledger, users] = await Promise.all([listLedger(), listUsers()]);
+  const owners = new Map(users.map((owner) => [owner.id, owner]));
+  const certs = ledger.map(({ userId, renewedFrom, ...entry }) => {
+    const owner = owners.get(userId);
+    const dns = owner ? accountFor(owner).dns || {} : {};
+    return {
+      ...entry,
+      renewal: Boolean(renewedFrom),
+      autoRenew: entry.autoRenew && dns.provider === "cloudflare" && Boolean(dns.token),
+      owner: owner ? { email: owner.email, name: owner.name || "" } : null,
+    };
+  });
+  return json(res, 200, { certs, accounts: users.length });
+}
+
 async function handleAdminReset(req, res, admin) {
   await requireAdmin(admin);
   const body = await readBody(req);
@@ -589,6 +606,9 @@ export async function handler(req, res) {
     if (req.method === "GET" && pathname === "/api/admin/users") {
       return await handleAdminUsers(res, user);
     }
+    if (req.method === "GET" && pathname === "/api/admin/certs") {
+      return await handleAdminCerts(res, user);
+    }
     if (req.method === "POST" && pathname === "/api/admin/reset") {
       return await handleAdminReset(req, res, user);
     }
@@ -658,7 +678,7 @@ export async function handler(req, res) {
           /* still allow local delete */
         }
       }
-      await removeCert(cert.id);
+      await removeCert(cert);
       return json(res, 200, { ok: true });
     }
 

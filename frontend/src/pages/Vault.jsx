@@ -1,18 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { deleteCert, getCert, listCerts, renewCert, revokeCert } from "../api.js";
 import Shield from "../components/Shield.jsx";
-import { daysUntil, download, formatDate } from "../util.js";
-
-const EXPIRY_WARNING_DAYS = 14;
-
-function statusOf(cert) {
-  const days = daysUntil(cert.notAfter);
-  if (cert.status === "revoked") return ["Revoked", "bad"];
-  if (cert.status === "replaced") return ["Replaced", "off"];
-  if (days !== null && days <= 0) return ["Expired", "bad"];
-  if (days !== null && days <= EXPIRY_WARNING_DAYS) return ["Expires soon", "soon"];
-  return ["Active", "good"];
-}
+import { EXPIRY_WARNING_DAYS, daysUntil, download, formatDate, statusOf } from "../util.js";
 
 export default function Vault({ user }) {
   const [certs, setCerts] = useState([]);
@@ -88,7 +77,7 @@ export default function Vault({ user }) {
   }
 
   async function onDelete(id) {
-    if (!window.confirm("Delete this certificate from your vault? If it’s still active, it is revoked too, and browsers will stop trusting it.")) return;
+    if (!window.confirm("Delete this certificate from your vault? If it’s still active, it is revoked too, and browsers will stop trusting it. The site’s administrator can still see that it was issued.")) return;
     setError("");
     setBusyId(id);
     try {
