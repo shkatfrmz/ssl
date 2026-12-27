@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AuthProvider, useAuth } from "./AuthContext.jsx";
 import Shield from "./components/Shield.jsx";
 import Home from "./pages/Home.jsx";
@@ -32,12 +32,35 @@ function NavLink({ to, page, children }) {
 function Shell() {
   const { user, ready, logout } = useAuth();
   const [route, setRoute] = useState(readHash);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef(null);
 
   useEffect(() => {
-    const onHash = () => setRoute(readHash());
+    const onHash = () => {
+      setRoute(readHash());
+      setMenuOpen(false);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onKey = (event) => {
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      menuButton.current?.focus();
+    };
+    const onPress = (event) => {
+      if (!event.target.closest(".site-header")) setMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPress);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPress);
+    };
+  }, [menuOpen]);
 
   const admin = user?.role === "admin";
   const start = admin ? "dashboard" : "new";
@@ -63,7 +86,25 @@ function Shell() {
             <Shield size={30} />
             SSLgenro
           </a>
-          <nav className="nav" aria-label="Main">
+          <button
+            className="menu-button"
+            type="button"
+            ref={menuButton}
+            aria-expanded={menuOpen}
+            aria-controls="main-nav"
+            aria-label="Menu"
+            onClick={() => setMenuOpen(!menuOpen)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={menuOpen ? "M6 6l12 12M18 6 6 18" : "M4 7h16M4 12h16M4 17h16"} />
+            </svg>
+          </button>
+          <nav
+            className={menuOpen ? "nav open" : "nav"}
+            id="main-nav"
+            aria-label="Main"
+            onClick={(event) => event.target.closest("a") && setMenuOpen(false)}
+          >
             {user ? (
               <>
                 {admin && <NavLink to="dashboard" page={page}>Dashboard</NavLink>}
@@ -83,6 +124,7 @@ function Shell() {
                   type="button"
                   title={user.email}
                   onClick={async () => {
+                    setMenuOpen(false);
                     window.location.hash = "home";
                     await logout();
                   }}

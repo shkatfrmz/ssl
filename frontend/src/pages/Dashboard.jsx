@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listAllCerts } from "../api.js";
+import Email from "../components/Email.jsx";
+import FailedRequests from "../components/FailedRequests.jsx";
 import { daysUntil, formatDate, statusOf } from "../util.js";
 
 const isLive = (cert) => ["Active", "Expires soon"].includes(statusOf(cert)[0]);
@@ -27,18 +29,13 @@ function expiryNote(cert) {
   return cert.autoRenew ? `${left}, renews automatically` : left;
 }
 
-// Lets a long address break after the @ instead of mid-word.
-function Email({ value }) {
-  const at = value.lastIndexOf("@") + 1;
-  return <>{value.slice(0, at)}<wbr />{value.slice(at)}</>;
-}
-
 export default function Dashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("newest");
   const [search, setSearch] = useState("");
+  const failedRef = useRef(null);
 
   useEffect(() => {
     listAllCerts()
@@ -74,6 +71,8 @@ export default function Dashboard() {
     );
   }
 
+  const unsolved = data.failures.filter((failure) => !failure.solved).length;
+
   const stats = [
     ["Certificates issued", real.length, `${real.filter(issuedThisMonth).length} this month`, "all"],
     ["Active now", real.filter(isLive).length, "In use and not expired", "active"],
@@ -107,6 +106,18 @@ export default function Dashboard() {
           <span className="hint">Including administrators</span>
         </a>
       </div>
+
+      {unsolved > 0 && (
+        <div className="banner soon">
+          <p>
+            <strong>{unsolved === 1 ? "1 request failed" : `${unsolved} requests failed`}</strong> and{" "}
+            {unsolved === 1 ? "hasn’t" : "haven’t"} been solved yet.
+          </p>
+          <button className="btn quiet" type="button" onClick={() => failedRef.current?.scrollIntoView({ behavior: "smooth" })}>
+            See why
+          </button>
+        </div>
+      )}
 
       <div className="panel dash">
         <div className="dash-tools">
@@ -192,6 +203,9 @@ export default function Dashboard() {
           Samples to see {samples === 1 ? "it" : "them"}.
         </p>
       )}
+      <div ref={failedRef}>
+        <FailedRequests failures={data.failures} />
+      </div>
     </div>
   );
 }

@@ -32,6 +32,21 @@ import { createResetToken, consumeResetToken, pruneResets } from "./resets.js";
 import { notifyIssued } from "./notify.js";
 import { clientIp, limit } from "./limits.js";
 import { siteMailer } from "./sitemail.js";
+import {
+  addBlock,
+  assertNotBlocked,
+  assertNotSuspended,
+  blockName,
+  isSuspended,
+  listBlocks,
+  listFailures,
+  listSuspended,
+  pruneFailures,
+  recordFailure,
+  recordingFailure,
+  removeBlock,
+  setSuspended,
+} from "./moderation.js";
 import { runMaintenance, renewCertificate } from "./renew.js";
 import { publishChallenges, cleanupChallenges, verifyCloudflare } from "./dns.js";
 
@@ -109,6 +124,7 @@ async function requireUser(req) {
   if (!user) {
     throw Object.assign(new Error("Account not found."), { status: 401 });
   }
+  await assertNotSuspended(user.id);
   return accountFor(user);
 }
 
@@ -255,6 +271,7 @@ async function handleLogin(req, res) {
   await limit("loginIp", clientIp(req));
   await limit("loginEmail", body.email || "");
   const user = await authenticate(body.email, body.password);
+  await assertNotSuspended(user.id);
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
   return json(res, 200, { user: await userView(user), token: session.token });
@@ -301,7 +318,7 @@ async function handleForgot(req, res) {
   if (!(await siteMailer())) throw resetMailUnavailable();
   const user = await getUserByEmail(String(body.email).trim().toLowerCase());
   const generic = { ok: true, message: "If that email has an account, a reset link was sent." };
-  if (!user) return json(res, 200, generic);
+  if (!user || (await isSuspended(user.id))) return json(res, 200, generic);
   await sendResetMail(req, user).catch((err) => console.error("reset mail failed", err.message));
   return json(res, 200, generic);
 }
@@ -317,6 +334,7 @@ async function handleReset(req, res) {
   if (!user) {
     throw Object.assign(new Error("Account not found."), { status: 404 });
   }
+  await assertNotSuspended(user.id);
   await setPassword(user, body.password);
   await destroySessionsForUser(user.id);
   const session = await createSession(user.id);
@@ -341,13 +359,13 @@ async function requireAdmin(user) {
 
 async function handleAdminUsers(res, user) {
   await requireAdmin(user);
-  const users = await listUsers();
-  return json(res, 200, { users: users.map(publicAccount) });
+  const [users, suspended] = await Promise.all([listUsers(), listSuspended()]);
+  return json(res, 200, { users: users.map((u) => ({ ...publicAccount(u), suspendedAt: suspended.get(u.id) || null })) });
 }
 
 async function handleAdminCerts(res, user) {
   await requireAdmin(user);
-  const [ledger, users] = await Promise.all([listLedger(), listUsers()]);
+  const [ledger, users, failed] = await Promise.all([listLedger(), listUsers(), listFailures()]);
   const owners = new Map(users.map((owner) => [owner.id, owner]));
   const certs = ledger.map(({ userId, renewedFrom, ...entry }) => {
     const owner = owners.get(userId);
@@ -359,7 +377,41 @@ async function handleAdminCerts(res, user) {
       owner: owner ? { email: owner.email, name: owner.name || "" } : null,
     };
   });
-  return json(res, 200, { certs, accounts: users.length });
+  // A failure counts as solved once the same person got a certificate covering
+  // the same websites, whichever request that came from.
+  const failures = failed.map(({ userId, ...failure }) => {
+    const owner = owners.get(userId);
+    const solved = ledger.some(
+      (cert) =>
+        cert.userId === userId &&
+        !cert.demo &&
+        cert.issuedAt >= failure.lastAt &&
+        failure.domains.every((domain) => cert.domains.includes(domain))
+    );
+    return { ...failure, solved, owner: owner ? { email: owner.email, name: owner.name || "" } : null };
+  });
+  return json(res, 200, { certs, failures, accounts: users.length });
+}
+
+async function handleSuspend(req, res, admin) {
+  await requireAdmin(admin);
+  const body = await readBody(req);
+  const target = await getUser(body.userId);
+  if (!target) throw Object.assign(new Error("Account not found."), { status: 404 });
+  if (isAdmin(target)) {
+    throw Object.assign(new Error("Administrators can't be suspended."), { status: 400 });
+  }
+  const suspend = body.suspended === true;
+  await setSuspended(target.id, suspend);
+  if (suspend) await destroySessionsForUser(target.id);
+  return json(res, 200, { ok: true });
+}
+
+async function handleBlocks(req, res, admin) {
+  await requireAdmin(admin);
+  if (req.method === "POST") await addBlock(blockName((await readBody(req)).domain));
+  if (req.method === "DELETE") await removeBlock(blockName((await readBody(req)).domain));
+  return json(res, 200, { blocks: await listBlocks() });
 }
 
 async function handleAdminReset(req, res, admin) {
@@ -398,6 +450,8 @@ async function handleCreate(req, res, user) {
   }
 
   const id = randomUUID();
+  const attempt = { id, userId: user.id, domains };
+  await recordingFailure({ ...attempt, step: "blocked" }, () => assertNotBlocked(domains));
   const base = {
     id,
     userId: user.id,
@@ -420,8 +474,10 @@ async function handleCreate(req, res, user) {
   }
 
   const client = clientFor(base.email, ACME_MODE);
-  const { orderUrl, order } = await client.createOrder(domains);
-  const challenges = await client.buildChallenges(order, verificationType);
+  const { orderUrl, challenges } = await recordingFailure({ ...attempt, step: "request" }, async () => {
+    const created = await client.createOrder(domains);
+    return { orderUrl: created.orderUrl, challenges: await client.buildChallenges(created.order, verificationType) };
+  });
   base.orderUrl = orderUrl;
   base.challenges = challenges;
   if (verificationType === "dns" && user.dns?.provider === "cloudflare" && user.dns?.token) {
@@ -452,6 +508,20 @@ async function handleCheck(id, res, user) {
     if (!result.ok) failures.push({ domain: challenge.domain, errors: result.errors });
   }
   if (failures.length) {
+    await recordFailure({
+      id: order.id,
+      userId: user.id,
+      domains: order.domains,
+      step: "check",
+      // The website is enough here; the full challenge address only adds noise.
+      message: failures
+        .map((failure) =>
+          failure.errors[0]
+            .replace(/^https?:\/\/([^/]+)\/[^\s:]*/, "$1")
+            .replace(/: (fetch failed|This operation was aborted)$/, " could not be reached.")
+        )
+        .join("\n"),
+    });
     return json(res, 400, {
       ok: false,
       message:
@@ -480,13 +550,17 @@ async function handleIssue(id, res, user) {
     return json(res, 200, publicOrder(order));
   }
 
-  const client = clientFor(order.email, order.mode);
-  await client.ensureAccount();
-  for (const challenge of order.challenges) {
-    await client.validateChallenge(challenge.url);
-  }
-  await client.waitReady(order.orderUrl);
-  const certificate = await client.issueCertificate(order.orderUrl, order.domains);
+  const attempt = { id: order.id, userId: user.id, domains: order.domains };
+  await recordingFailure({ ...attempt, step: "blocked" }, () => assertNotBlocked(order.domains));
+  const certificate = await recordingFailure({ ...attempt, step: "issue" }, async () => {
+    const client = clientFor(order.email, order.mode);
+    await client.ensureAccount();
+    for (const challenge of order.challenges) {
+      await client.validateChallenge(challenge.url);
+    }
+    await client.waitReady(order.orderUrl);
+    return client.issueCertificate(order.orderUrl, order.domains);
+  });
   order.certificate = certificate;
   order.certificateUrl = certificate.certificateUrl;
   order.status = "issued";
@@ -561,6 +635,7 @@ function cronAuthorized(req) {
 export async function housekeeping() {
   await pruneOrders();
   await pruneResets();
+  await pruneFailures();
   await ensureAdmin();
 }
 
@@ -608,6 +683,12 @@ export async function handler(req, res) {
     }
     if (req.method === "GET" && pathname === "/api/admin/certs") {
       return await handleAdminCerts(res, user);
+    }
+    if (req.method === "POST" && pathname === "/api/admin/suspend") {
+      return await handleSuspend(req, res, user);
+    }
+    if (["GET", "POST", "DELETE"].includes(req.method) && pathname === "/api/admin/blocks") {
+      return await handleBlocks(req, res, user);
     }
     if (req.method === "POST" && pathname === "/api/admin/reset") {
       return await handleAdminReset(req, res, user);

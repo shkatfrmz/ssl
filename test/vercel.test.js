@@ -205,6 +205,52 @@ test("administrators see every certificate ever issued, without keys", async () 
   assert.ok((await find()).deletedAt);
 });
 
+test("suspending, blocking and failed requests", async () => {
+  const login = (email, password) => call("POST", "/api/auth/login", { body: { email, password } });
+  const admin = (await login("a@b.co", "password3")).data;
+  const member = (await login("c@d.co", "password2")).data;
+  const as = { token: admin.token };
+  for (const [method, path] of [["POST", "suspend"], ["GET", "blocks"], ["POST", "blocks"], ["DELETE", "blocks"]]) {
+    assert.equal((await call(method, `/api/admin/${path}`, { token: member.token, body: method === "GET" ? undefined : {} })).status, 403);
+  }
+
+  assert.equal((await call("POST", "/api/admin/suspend", { ...as, body: { userId: admin.user.id, suspended: true } })).status, 400);
+  assert.equal((await call("POST", "/api/admin/suspend", { ...as, body: { userId: member.user.id, suspended: true } })).status, 200);
+  assert.equal((await call("GET", "/api/certs", { token: member.token })).status, 401);
+  assert.equal((await login("c@d.co", "password2")).status, 403);
+  assert.equal((await login("c@d.co", "wrong-password")).status, 401);
+  assert.equal((await call("POST", "/api/admin/suspend", { ...as, body: { userId: member.user.id, suspended: false } })).status, 200);
+  const back = await login("c@d.co", "password2");
+  assert.equal(back.status, 200);
+
+  assert.equal((await call("POST", "/api/admin/blocks", { ...as, body: { domain: "nope" } })).status, 400);
+  const added = await call("POST", "/api/admin/blocks", { ...as, body: { domain: "https://*.Blocked-Site.com/path" } });
+  assert.deepEqual(added.data.blocks.map((b) => b.domain), ["blocked-site.com"]);
+  const order = await call("POST", "/api/orders", {
+    token: back.data.token,
+    body: { domains: "www.blocked-site.com", email: "c@realmail.co", agreeTos: true },
+  });
+  assert.equal(order.status, 403);
+  const seen = (await call("GET", "/api/admin/certs", as)).data.failures.find((f) => f.domains[0] === "www.blocked-site.com");
+  assert.deepEqual([seen.step, seen.owner.email, seen.attempts, seen.solved], ["blocked", "c@d.co", 1, false]);
+  assert.equal((await call("DELETE", "/api/admin/blocks", { ...as, body: { domain: "blocked-site.com" } })).data.blocks.length, 0);
+
+  const { isCovered, recordFailure } = await import("../backend/src/moderation.js");
+  assert.ok(isCovered("*.site.com", "a.site.com"));
+  assert.ok(isCovered("a.b.site.com", "site.com"));
+  assert.ok(!isCovered("notsite.com", "site.com"));
+  assert.ok(!isCovered("site.com", "a.site.com"));
+
+  const { saveCert } = await import("../backend/src/certs.js");
+  const failure = { id: "f1", userId: member.user.id, domains: ["fixed.com"], step: "check", message: "404" };
+  await recordFailure(failure);
+  await recordFailure(failure);
+  const find = async () => (await call("GET", "/api/admin/certs", as)).data.failures.find((f) => f.id === "f1");
+  assert.deepEqual([(await find()).attempts, (await find()).solved], [2, false]);
+  await saveCert({ id: "c1", userId: member.user.id, domains: ["fixed.com", "www.fixed.com"], status: "active", createdAt: Date.now() + 1 });
+  assert.equal((await find()).solved, true);
+});
+
 test("cron needs the secret", async () => {
   assert.equal((await call("GET", "/api/cron/maintenance")).status, 401);
   assert.equal((await call("GET", "/api/cron/maintenance", { auth: "Bearer cron-secret" })).status, 200);

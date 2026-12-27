@@ -40,8 +40,9 @@ Optional environment on the API:
 4. Self-test from SSLgenro, then issue
 5. Manage downloads, revocation, and deletion from the vault
 6. The Dashboard shows administrators every certificate issued on the site, with its owner and expiry date. It never shows certificates or keys, and entries stay after a member deletes theirs.
-7. Settings are for administrators only. There, store SMTP (Gmail app password, Office 365, or Postfix) so issue and expiry mail is sent
-7. Optional: store a Cloudflare Zone DNS Edit token so DNS-01 certificates auto-renew without a second TXT step
+7. Accounts lets administrators reset passwords, suspend members and block websites. A block covers the name and everything under it.
+8. Settings are for administrators only. There, store SMTP (Gmail app password, Office 365, or Postfix) so issue and expiry mail is sent
+9. Optional: store a Cloudflare Zone DNS Edit token so DNS-01 certificates auto-renew without a second TXT step
 
 Issued certificates and expiry reminders are emailed only after SMTP is saved. Let's Encrypt always re-validates on renew; unattended DNS-01 renew publishes `_acme-challenge` TXT records through Cloudflare, then removes them.
 

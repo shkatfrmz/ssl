@@ -120,6 +120,22 @@ export function listAllCerts() {
   return request("/api/admin/certs");
 }
 
+export function suspendAccount(userId, suspended) {
+  return request("/api/admin/suspend", { method: "POST", body: JSON.stringify({ userId, suspended }) });
+}
+
+export function listBlocks() {
+  return request("/api/admin/blocks");
+}
+
+export function addBlock(domain) {
+  return request("/api/admin/blocks", { method: "POST", body: JSON.stringify({ domain }) });
+}
+
+export function removeBlock(domain) {
+  return request("/api/admin/blocks", { method: "DELETE", body: JSON.stringify({ domain }) });
+}
+
 export function adminReset(payload) {
   return request("/api/admin/reset", { method: "POST", body: JSON.stringify(payload) });
 }

@@ -4,6 +4,7 @@ import { listEveryCert, saveCert, certFromOrder } from "./certs.js";
 import { saveOrder } from "./store.js";
 import { publishChallenges, cleanupChallenges } from "./dns.js";
 import { notifyExpiry, notifyRenewed } from "./notify.js";
+import { assertNotBlocked, listSuspended, recordFailure } from "./moderation.js";
 
 const EXPIRY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -21,9 +22,10 @@ function daysLeft(cert) {
 
 export async function listAllCerts() {
   const users = new Map((await listUsers()).map((user) => [user.id, accountFor(user)]));
+  const suspended = await listSuspended();
   const certs = await listEveryCert();
   return certs
-    .filter((cert) => users.has(cert.userId))
+    .filter((cert) => users.has(cert.userId) && !suspended.has(cert.userId))
     .map((cert) => ({ user: users.get(cert.userId), cert }));
 }
 
@@ -62,6 +64,7 @@ export async function renewCertificate(user, cert, { clientFor, acmMode }) {
     return cert;
   }
 
+  await assertNotBlocked(cert.domains);
   const dns = user.dns || {};
   const canAutoDns = dns.provider === "cloudflare" && dns.token;
   const verificationType = canAutoDns
@@ -159,6 +162,7 @@ export async function runMaintenance({ clientFor, acmMode, budgetMs = Infinity }
     } catch (err) {
       cert.renewError = err.message;
       await saveCert(cert);
+      await recordFailure({ id: cert.id, userId: user.id, domains: cert.domains, step: "renewal", message: err.message });
       console.error("auto-renew failed", cert.id, err.message);
     }
   }

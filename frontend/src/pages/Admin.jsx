@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { adminReset, listUsers } from "../api.js";
+import { adminReset, listUsers, suspendAccount } from "../api.js";
+import BlockedSites from "../components/BlockedSites.jsx";
 
 export default function Admin() {
   const [users, setUsers] = useState([]);
@@ -31,6 +32,24 @@ export default function Admin() {
     }
   }
 
+  async function toggleSuspended(user) {
+    const suspend = !user.suspendedAt;
+    const question = `Suspend ${user.email}? They’ll be signed out and can’t sign in until you restore the account. Certificates they already have keep working.`;
+    if (suspend && !window.confirm(question)) return;
+    setError("");
+    setNote("");
+    setBusyId(user.id);
+    try {
+      await suspendAccount(user.id, suspend);
+      await refresh();
+      setNote(suspend ? `${user.email} is suspended.` : `${user.email} can sign in again.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId("");
+    }
+  }
+
   async function setDirect(user) {
     const password = passwords[user.id] || "";
     if (password.length < 8) {
@@ -55,7 +74,8 @@ export default function Admin() {
     <div className="container page">
       <div className="stack page-intro">
         <h1>Accounts</h1>
-        <p className="lede">Help someone who’s locked out: email them a reset link, or set a new password yourself.</p>
+        <p className="lede">Help someone who’s locked out: email them a reset link or set a new password. You can also suspend an account or
+          block a website.</p>
       </div>
       {error && <p className="banner warn" role="alert">{error}</p>}
       {note && <p className="banner ok" role="status">{note}</p>}
@@ -67,6 +87,7 @@ export default function Admin() {
               <p className="hint">
                 {account.name || "No name"} · {account.role === "admin" ? "Administrator" : "Member"}
               </p>
+              {account.suspendedAt && <span className="tag bad">Suspended</span>}
             </div>
             <form
               onSubmit={(event) => {
@@ -87,10 +108,21 @@ export default function Admin() {
               <button className="btn quiet" type="button" disabled={busyId === account.id} onClick={() => sendLink(account)}>
                 Email reset link
               </button>
+              {account.role !== "admin" && (
+                <button
+                  className={account.suspendedAt ? "btn quiet" : "btn danger"}
+                  type="button"
+                  disabled={busyId === account.id}
+                  onClick={() => toggleSuspended(account)}
+                >
+                  {account.suspendedAt ? "Restore" : "Suspend"}
+                </button>
+              )}
             </form>
           </div>
         ))}
       </div>
+      <BlockedSites />
     </div>
   );
 }
