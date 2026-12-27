@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { listAllCerts } from "../api.js";
+import { adminRevokeCert, listAllCerts } from "../api.js";
 import Email from "../components/Email.jsx";
 import Names from "../components/Names.jsx";
 import FailedRequests from "../components/FailedRequests.jsx";
-import { daysUntil, formatDate, statusOf } from "../util.js";
+import People from "../components/People.jsx";
+import { daysUntil, formatDate, shortList, statusOf } from "../util.js";
 
 const isLive = (cert) => ["Active", "Expires soon"].includes(statusOf(cert)[0]);
+// A replaced certificate still works until it expires, so it can be revoked too.
+const canRevoke = (cert) => !cert.demo && (isLive(cert) || (statusOf(cert)[0] === "Replaced" && daysUntil(cert.notAfter) > 0));
 const isExpiring = (cert) => statusOf(cert)[0] === "Expires soon";
 
 const FILTERS = [
@@ -36,13 +39,47 @@ export default function Dashboard() {
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("newest");
   const [search, setSearch] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [note, setNote] = useState("");
   const failedRef = useRef(null);
+  const tableRef = useRef(null);
+  const messageRef = useRef(null);
 
   useEffect(() => {
     listAllCerts()
       .then(setData)
       .catch((err) => setError(err.message));
   }, []);
+
+  // The list can be long, so bring the result to where the person can see it.
+  useEffect(() => {
+    messageRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [error, note]);
+
+  async function onRevoke(cert) {
+    const names = shortList(cert.domains);
+    const who = cert.owner ? cert.owner.email : "a removed account";
+    const question = `Revoke the certificate for ${names}, requested by ${who}? Visitors may see security warnings on that site until a new one is installed. This can’t be undone.`;
+    if (!window.confirm(question)) return;
+    setError("");
+    setNote("");
+    setBusyId(cert.id);
+    try {
+      await adminRevokeCert(cert.id);
+      setData(await listAllCerts());
+      setNote(`The certificate for ${names} is revoked. The owner can still request another. To stop that, block the website or suspend the account in Accounts.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  function showPerson(email) {
+    setSearch(email);
+    setFilter("all");
+    tableRef.current?.scrollIntoView({ behavior: "smooth" });
+  }
 
   const certs = data?.certs || [];
   const real = certs.filter((cert) => !cert.demo);
@@ -84,7 +121,7 @@ export default function Dashboard() {
     <div className="container page">
       <div className="stack page-intro">
         <h1>Dashboard</h1>
-        <p className="lede">Every certificate issued on this site, who requested it and when it expires.</p>
+        <p className="lede">Who uses this site, and every certificate issued on it.</p>
       </div>
 
       <div className="stats">
@@ -101,26 +138,20 @@ export default function Dashboard() {
             <span className="hint">{note}</span>
           </button>
         ))}
-        <a className="stat" href="#accounts">
-          <span className="stat-label">Accounts</span>
-          <strong>{data.accounts}</strong>
-          <span className="hint">Including administrators</span>
-        </a>
+        <button className={unsolved > 0 ? "stat alert" : "stat"} type="button" onClick={() => failedRef.current?.scrollIntoView({ behavior: "smooth" })}>
+          <span className="stat-label">Failed requests</span>
+          <strong>{unsolved}</strong>
+          <span className="hint">Not solved yet</span>
+        </button>
       </div>
 
-      {unsolved > 0 && (
-        <div className="banner soon">
-          <p>
-            <strong>{unsolved === 1 ? "1 request failed" : `${unsolved} requests failed`}</strong> and{" "}
-            {unsolved === 1 ? "hasn’t" : "haven’t"} been solved yet.
-          </p>
-          <button className="btn quiet" type="button" onClick={() => failedRef.current?.scrollIntoView({ behavior: "smooth" })}>
-            See why
-          </button>
-        </div>
+      {(error || note) && (
+        <p className={error ? "banner warn dash-message" : "banner ok dash-message"} role={error ? "alert" : "status"} ref={messageRef}>
+          {error || note}
+        </p>
       )}
 
-      <div className="panel dash">
+      <div className="panel dash" ref={tableRef}>
         <div className="dash-tools">
           <div className="field grow">
             <label htmlFor="dashSearch">Search</label>
@@ -156,7 +187,7 @@ export default function Dashboard() {
               : "Nothing matches. Try another search or choose All."}
           </p>
         ) : (
-          <table className="table dash-table" role="table">
+          <table className="table dash-table cert-table" role="table">
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" scope="col">Website</th>
@@ -164,6 +195,7 @@ export default function Dashboard() {
                 <th role="columnheader" scope="col">Issued</th>
                 <th role="columnheader" scope="col">Expires</th>
                 <th role="columnheader" scope="col">Status</th>
+                <th role="columnheader" scope="col"><span className="sr-only">Action</span></th>
               </tr>
             </thead>
             <tbody role="rowgroup">
@@ -193,6 +225,19 @@ export default function Dashboard() {
                       </span>
                     </td>
                     <td role="cell" data-label="Status"><span className={`tag ${tone}`}>{label}</span></td>
+                    <td role="cell" className="dash-action">
+                      {canRevoke(cert) && (
+                        <button
+                          className="btn danger"
+                          type="button"
+                          disabled={Boolean(busyId)}
+                          aria-label={`Revoke ${shortList(cert.domains)}`}
+                          onClick={() => onRevoke(cert)}
+                        >
+                          {busyId === cert.id ? "Revoking…" : "Revoke"}
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -206,6 +251,7 @@ export default function Dashboard() {
           Samples to see {samples === 1 ? "it" : "them"}.
         </p>
       )}
+      <People people={data.people} onShow={showPerson} />
       <div ref={failedRef}>
         <FailedRequests failures={data.failures} />
       </div>

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { noteLogin } from "./activity.js";
 import * as kv from "./kv.js";
 
 const scryptAsync = promisify(scrypt);
@@ -49,6 +50,7 @@ export async function createSession(userId) {
   const now = Date.now();
   const session = { userId, createdAt: now, expiresAt: now + MAX_AGE_SEC * 1000 };
   await kv.put("sessions", sessionId(token), session, { ttl: MAX_AGE_SEC });
+  await noteLogin(sessionId(token), userId, now);
   return { ...session, token };
 }
 

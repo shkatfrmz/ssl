@@ -120,6 +120,10 @@ export function resendConfirm() {
   return request("/api/auth/confirm/resend", { method: "POST", body: "{}" });
 }
 
+export function adminRevokeCert(id) {
+  return request(`/api/admin/certs/${id}/revoke`, { method: "POST", body: "{}" });
+}
+
 export function confirmAccount(userId) {
   return request("/api/admin/confirm", { method: "POST", body: JSON.stringify({ userId }) });
 }

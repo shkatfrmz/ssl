@@ -1,4 +1,5 @@
 import { randomUUID, generateKeyPairSync, createHash, timingSafeEqual } from "node:crypto";
+import { listLogins, listSeen, noteSeen, pruneLogins } from "./activity.js";
 import { AcmeClient, pruneProofs } from "./acme.js";
 import { assertGoogleOn, connectGoogle, googleStatus, setGoogleEnabled } from "./google.js";
 import { parseDomains, assertDomains, assertEmail, needsDns } from "./validate.js";
@@ -152,6 +153,7 @@ async function requireUser(req) {
     throw Object.assign(new Error("Account not found."), { status: 401 });
   }
   await assertNotSuspended(user.id);
+  await noteSeen(user.id);
   return accountFor(user);
 }
 
@@ -452,7 +454,13 @@ async function handleAdminConfirm(req, res, admin) {
 
 async function handleAdminCerts(res, user) {
   await requireAdmin(user);
-  const [ledger, users, failed] = await Promise.all([listLedger(), listUsers(), listFailures()]);
+  const [ledger, users, failed, logins, seen] = await Promise.all([
+    listLedger(),
+    listUsers(),
+    listFailures(),
+    listLogins(),
+    listSeen(),
+  ]);
   const owners = new Map(users.map((owner) => [owner.id, owner]));
   const certs = ledger.map(({ userId, renewedFrom, ...entry }) => {
     const owner = owners.get(userId);
@@ -477,7 +485,21 @@ async function handleAdminCerts(res, user) {
     );
     return { ...failure, solved, owner: owner ? { email: owner.email, name: owner.name || "" } : null };
   });
-  return json(res, 200, { certs, failures, accounts: users.length });
+  const people = users.map((person) => {
+    const signIns = logins.filter((login) => login.userId === person.id).map((login) => login.at);
+    const own = ledger.filter((cert) => cert.userId === person.id && !cert.demo);
+    return {
+      id: person.id,
+      email: person.email,
+      name: person.name || "",
+      admin: isAdmin(person),
+      createdAt: person.createdAt,
+      signIns,
+      lastActiveAt: Math.max(seen.get(person.id) || 0, ...signIns) || null,
+      certificates: own.length,
+    };
+  });
+  return json(res, 200, { certs, failures, people });
 }
 
 async function handleSuspend(req, res, admin) {
@@ -718,18 +740,32 @@ async function handleRenew(id, res, user) {
 }
 
 async function handleRevoke(id, req, res, user) {
-  const cert = await ownedCert(id, user);
-  if (cert.status === "revoked") {
-    return json(res, 200, { cert: publicCert(cert) });
+  return json(res, 200, { cert: publicCert(await revoke(await ownedCert(id, user), user)) });
+}
+
+async function handleAdminRevoke(id, res, admin) {
+  await requireAdmin(admin);
+  const cert = await getCert(id);
+  if (!cert) {
+    throw Object.assign(new Error("The owner has already deleted this certificate."), { status: 404 });
   }
+  // The provider needs the account that requested it, which is the owner's.
+  const owner = (await getUser(cert.userId)) || admin;
+  // Reason 0 is "unspecified": nothing says the private key was stolen.
+  const done = await revoke(cert, owner, { reason: 0, byAdmin: cert.userId !== admin.id });
+  return json(res, 200, { cert: publicCert(done) });
+}
+
+async function revoke(cert, owner, { reason, byAdmin = false } = {}) {
+  if (cert.status === "revoked") return cert;
   if (!cert.demo && cert.certificate && cert.certificate.includes("BEGIN CERTIFICATE") && !cert.certificate.includes("DEMO")) {
-    const client = clientFor(cert.accountEmail || user.email, cert.mode === "demo" ? "live" : cert.mode, cert.ca);
-    await client.revokeCertificate(cert.certificate);
+    const client = clientFor(cert.accountEmail || owner.email, cert.mode === "demo" ? "live" : cert.mode, cert.ca);
+    await client.revokeCertificate(cert.certificate, reason);
   }
   cert.status = "revoked";
   cert.revokedAt = new Date().toISOString();
-  await saveCert(cert);
-  return json(res, 200, { cert: publicCert(cert) });
+  cert.revokedByAdmin = byAdmin;
+  return saveCert(cert);
 }
 
 async function handleGoogle(req, res, admin) {
@@ -753,6 +789,7 @@ function cronAuthorized(req) {
 export async function housekeeping() {
   await pruneOrders();
   await pruneResets();
+  await pruneLogins();
   await pruneConfirmTokens();
   await pruneFailures();
   await pruneProofs();
@@ -829,6 +866,10 @@ export async function handler(req, res) {
     }
     if (req.method === "POST" && pathname === "/api/auth/confirm/resend") {
       return await handleResendConfirm(req, res, user);
+    }
+    const adminRevokeMatch = pathname.match(/^\/api\/admin\/certs\/([0-9a-f-]{36})\/revoke$/i);
+    if (req.method === "POST" && adminRevokeMatch) {
+      return await handleAdminRevoke(adminRevokeMatch[1], res, user);
     }
     if (req.method === "POST" && pathname === "/api/admin/confirm") {
       return await handleAdminConfirm(req, res, user);

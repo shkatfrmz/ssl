@@ -299,3 +299,32 @@ test("new members confirm their email once the site can send it", async () => {
     smtp.close();
   }
 });
+
+test("administrators see who signs in and can revoke anyone's certificate", async () => {
+  const login = (email) => call("POST", "/api/auth/login", null, { email, password: "password1" });
+  const admin = (await login("admin@real.co")).data.token;
+  const member = await join2("revoke@real.co");
+  await login("revoke@real.co");
+  const made = await order(member, "revoke-me.com");
+  assert.equal((await call("POST", `/api/orders/${made.data.id}/issue`, member)).status, 200);
+  const path = `/api/admin/certs/${made.data.id}/revoke`;
+  assert.equal((await call("POST", path, member)).status, 403);
+  const done = await call("POST", path, admin);
+  assert.equal(done.status, 200, JSON.stringify(done.data));
+  assert.ok(!JSON.stringify(done.data).includes("PRIVATE KEY"));
+  const own = (await call("GET", `/api/certs/${made.data.id}`, member)).data.cert;
+  assert.deepEqual([own.status, own.revokedByAdmin], ["revoked", true]);
+  assert.equal((await call("POST", path, admin)).status, 200);
+  assert.equal((await call("POST", `/api/admin/certs/${"0".repeat(8)}-0000-0000-0000-${"0".repeat(12)}/revoke`, admin)).status, 404);
+
+  const { people } = (await call("GET", "/api/admin/certs", admin)).data;
+  const person = people.find((p) => p.email === "revoke@real.co");
+  assert.deepEqual([person.signIns.length, person.certificates], [2, 1]);
+  assert.ok(Date.now() - person.lastActiveAt < 60_000);
+  assert.ok(!JSON.stringify(people).includes("password"));
+
+  // Signing out ends the session but keeps the record of the sign-in.
+  await call("POST", "/api/auth/logout", member);
+  const after = (await call("GET", "/api/admin/certs", admin)).data.people.find((p) => p.email === "revoke@real.co");
+  assert.equal(after.signIns.length, 2);
+});

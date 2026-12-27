@@ -14,6 +14,7 @@ export function publicCert(cert, { includeSecrets = false } = {}) {
     notAfter: cert.notAfter,
     issuer: cert.issuer,
     revokedAt: cert.revokedAt || null,
+    revokedByAdmin: Boolean(cert.revokedByAdmin),
     createdAt: cert.createdAt,
     reminder: Boolean(cert.reminder),
     autoRenew: Boolean(cert.autoRenew),

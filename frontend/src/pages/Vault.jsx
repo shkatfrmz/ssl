@@ -105,7 +105,7 @@ export default function Vault({ user }) {
 
   function noteFor(cert) {
     if (cert.renewError) return `Renewal failed: ${cert.renewError}`;
-    if (cert.revokedAt) return `Revoked ${formatDate(cert.revokedAt)}`;
+    if (cert.revokedAt) return `Revoked ${formatDate(cert.revokedAt)}${cert.revokedByAdmin ? " by the site’s administrator" : ""}`;
     if (cert.demo) return "Sample, not trusted by browsers";
     if (cert.status === "active" && cert.autoRenew && cloudflare) return "Renews automatically";
     if (cert.status === "active" && cert.reminder && user?.emailReady) return "Reminder on";

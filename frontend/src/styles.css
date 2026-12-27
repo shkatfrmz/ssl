@@ -326,3 +326,23 @@ select { font: inherit; color: inherit; cursor: pointer; }
   .choices.three, .reference > div { grid-template-columns: minmax(0, 1fr); }
 }
 .confirm-strip { padding-top: 20px; }
+.periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; border-bottom: 1px solid var(--line); }
+.periods > div { padding: 18px 20px; }
+.periods > div + div { border-left: 1px solid var(--line); }
+.periods dt { font-weight: 600; font-size: 16px; }
+.periods dd { margin: 4px 0 0; }
+.periods strong { font: 800 32px/1.1 var(--display); }
+.dash-table tbody th .hint { font-weight: 400; }
+.dash-action { text-align: right; }
+@media (max-width: 860px) {
+  .periods > div { padding: 14px 12px; }
+  .dash-table td.dash-action { display: block; padding-top: 10px; text-align: left; }
+  .dash-table td.dash-action:empty { display: none; }
+  .dash-table td.dash-action::before { content: none; }
+}
+.cert-table td[data-label="Issued"], .cert-table td[data-label="Expires"] { white-space: nowrap; }
+@media (min-width: 861px) and (max-width: 1100px) {
+  .cert-table thead th, .cert-table tbody th, .cert-table td { padding-left: 12px; padding-right: 12px; }
+  .cert-table tbody th { width: 22%; }
+}
+.dash-message { scroll-margin: 90px; }
