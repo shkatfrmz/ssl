@@ -96,6 +96,22 @@ export function testDns() {
   return request("/api/settings/test-dns", { method: "POST", body: "{}" });
 }
 
+export function siteInfo() {
+  return request("/api/site");
+}
+
+export function googleStatus() {
+  return request("/api/settings/google");
+}
+
+export function connectGoogle(payload) {
+  return request("/api/settings/google", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function setGoogleEnabled(enabled) {
+  return request("/api/settings/google", { method: "PATCH", body: JSON.stringify({ enabled }) });
+}
+
 export function renewCert(id) {
   return request(`/api/certs/${id}/renew`, { method: "POST", body: "{}" });
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import Shield from "../components/Shield.jsx";
 import { useAuth } from "../AuthContext.jsx";
+import GooglePanel from "../components/GooglePanel.jsx";
 import PasswordPanel from "../components/PasswordPanel.jsx";
 import { saveSettings, testDns, testMail } from "../api.js";
 
@@ -309,6 +310,8 @@ export default function Settings() {
           </div>
         </form>
       </section>
+
+      <GooglePanel />
 
       <PasswordPanel />
     </div>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PROVIDER_NAMES } from "../util.js";
 
 function CopyField({ label, value }) {
   const [copied, setCopied] = useState(false);
@@ -41,7 +42,7 @@ export default function ChallengeStep({ order, busy, checkNote, onCheck, onIssue
         <p className="muted">
           {dns
             ? "Add the TXT record below at your domain provider, wait a few minutes, then check it."
-            : "Add the file below to your site so Let’s Encrypt can open it over plain http."}
+            : `Add the file below to your site so ${PROVIDER_NAMES[order.ca]} can open it over plain http.`}
         </p>
       </div>
 

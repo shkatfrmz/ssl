@@ -187,7 +187,7 @@ export function issuedEmail(cert) {
   return {
     subject: `SSLgenro: certificate issued for ${names}`,
     text: [
-      `A Let's Encrypt certificate was issued for:`,
+      "A certificate was issued for:",
       names,
       "",
       cert.notAfter ? `Valid until: ${cert.notAfter}` : "",

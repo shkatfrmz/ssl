@@ -91,9 +91,7 @@ export async function recordingFailure(details, work) {
   try {
     return await work();
   } catch (err) {
-    // Node reports any connection problem as a bare "fetch failed".
-    const message = err.message === "fetch failed" ? "Could not connect to Let's Encrypt." : err.message;
-    if (err.status !== 503) await recordFailure({ ...details, message });
+    if (err.status !== 503) await recordFailure({ ...details, message: err.message });
     throw err;
   }
 }

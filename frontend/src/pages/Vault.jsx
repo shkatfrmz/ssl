@@ -146,7 +146,7 @@ export default function Vault({ user }) {
 
       {certs.length > 0 && (
         <div className="table-wrap" tabIndex={0} role="region" aria-label="Your certificates">
-          <table className="table">
+          <table className="table dash-table vault-table">
             <thead>
               <tr>
                 <th scope="col">Website</th>
@@ -164,10 +164,11 @@ export default function Vault({ user }) {
                     <th scope="row">
                       {cert.domains.join(", ")}
                       <span className="hint">{noteFor(cert)}</span>
+                      {cert.ca === "google" && <span className="hint">Google Trust Services</span>}
                     </th>
-                    <td><span className={`tag ${tone}`}>{label}</span></td>
-                    <td className="nowrap">{cert.status === "revoked" ? "No longer valid" : formatDate(cert.notAfter)}</td>
-                    <td>
+                    <td data-label="Status"><span className={`tag ${tone}`}>{label}</span></td>
+                    <td data-label="Expires">{cert.status === "revoked" ? "No longer valid" : formatDate(cert.notAfter)}</td>
+                    <td className="row-buttons">
                       <div className="row-actions">
                         <button className="btn quiet" type="button" disabled={busy} onClick={() => onOpen(cert.id)}>Open</button>
                         {cert.status === "active" && (cloudflare || cert.demo) && (

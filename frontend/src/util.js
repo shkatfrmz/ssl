@@ -18,11 +18,15 @@ export function daysUntil(value) {
   return Number.isNaN(time) ? null : Math.ceil((time - Date.now()) / 86_400_000);
 }
 
+export const PROVIDER_NAMES = { letsencrypt: "Let’s Encrypt", google: "Google Trust Services" };
+
 export const EXPIRY_WARNING_DAYS = 14;
 
 // Let's Encrypt sets how long certificates last and has announced these cuts:
 // https://letsencrypt.org/2025/12/02/from-90-to-45.html
-export function certificateLife(now = Date.now()) {
+// Google's stay at 90 days because we request RSA certificates from them.
+export function certificateLife(ca = "letsencrypt", now = Date.now()) {
+  if (ca === "google") return { days: "90 days", about: "3 months" };
   if (now >= Date.UTC(2028, 1, 16)) return { days: "45 days", about: "about 6 weeks" };
   if (now >= Date.UTC(2027, 1, 10)) return { days: "64 days", about: "about 2 months" };
   return { days: "90 days", about: "3 months" };

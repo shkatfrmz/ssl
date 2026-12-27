@@ -10,6 +10,7 @@ import Vault from "./pages/Vault.jsx";
 import Settings from "./pages/Settings.jsx";
 import Reset from "./pages/Reset.jsx";
 import Admin from "./pages/Admin.jsx";
+import { siteInfo } from "./api.js";
 import { certificateLife } from "./util.js";
 import Dashboard from "./pages/Dashboard.jsx";
 
@@ -33,6 +34,7 @@ function NavLink({ to, page, children }) {
 function Shell() {
   const { user, ready, logout } = useAuth();
   const [route, setRoute] = useState(readHash);
+  const [google, setGoogle] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef(null);
 
@@ -62,6 +64,12 @@ function Shell() {
       document.removeEventListener("pointerdown", onPress);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    siteInfo()
+      .then((site) => setGoogle(site.google))
+      .catch(() => {});
+  }, [user]);
 
   const admin = user?.role === "admin";
   const start = admin ? "dashboard" : "new";
@@ -146,8 +154,8 @@ function Shell() {
       </header>
 
       <main>
-        {page === "home" && <Home signedIn={Boolean(user)} />}
-        {(page === "how" || page === "questions") && <Guide />}
+        {page === "home" && <Home google={google} signedIn={Boolean(user)} />}
+        {(page === "how" || page === "questions") && <Guide google={google} />}
         {page === "reset" && (
           <Reset
             token={route.token}
@@ -162,7 +170,7 @@ function Shell() {
           </div>
         )}
         {ready && needsAuth && <Auth key={page === "signup" ? "signup" : "signin"} initialMode={page === "signup" ? "signup" : "login"} />}
-        {ready && user && page === "new" && <Generator user={user} />}
+        {ready && user && page === "new" && <Generator user={user} google={google} />}
         {ready && user && page === "vault" && <Vault user={user} />}
         {ready && user && page === "settings" && <Settings />}
         {ready && user && page === "password" && (
@@ -182,8 +190,17 @@ function Shell() {
             SSLgenro
           </span>
           <p>
-            Certificates are signed by Let’s Encrypt and last {certificateLife().days}. SSLgenro is not affiliated with Let’s Encrypt or
-            ISRG.
+            {google ? (
+              <>
+                Certificates are signed by Let’s Encrypt or Google Trust Services. SSLgenro is not affiliated with Let’s
+                Encrypt, ISRG or Google.
+              </>
+            ) : (
+              <>
+                Certificates are signed by Let’s Encrypt and last {certificateLife().days}. SSLgenro is not affiliated
+                with Let’s Encrypt or ISRG.
+              </>
+            )}
           </p>
         </div>
       </footer>

@@ -291,3 +291,12 @@ select { font: inherit; color: inherit; cursor: pointer; }
   .inline-add { flex-direction: column; }
 }
 .account form, .account input { min-width: 0; }
+.setup { margin: 0; padding-left: 22px; list-style: decimal; }
+.setup li + li { margin-top: 12px; }
+.setup .code-block { display: block; margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.table-wrap { min-width: 0; }
+@media (max-width: 860px) {
+  .vault-table .row-buttons { display: block; padding-top: 10px; }
+  .vault-table .row-buttons::before { content: none; }
+  .vault-table .row-actions { justify-content: flex-start; flex-wrap: wrap; }
+}

@@ -181,6 +181,7 @@ export default function Dashboard() {
                       <span>
                         {formatDate(cert.issuedAt)}
                         {cert.renewal && <span className="hint">Renewal</span>}
+                        {cert.ca === "google" && <span className="hint">Google</span>}
                       </span>
                     </td>
                     <td role="cell" data-label="Expires">

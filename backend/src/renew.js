@@ -4,6 +4,7 @@ import { listEveryCert, saveCert, certFromOrder } from "./certs.js";
 import { saveOrder } from "./store.js";
 import { publishChallenges, cleanupChallenges } from "./dns.js";
 import { notifyExpiry, notifyRenewed } from "./notify.js";
+import { assertGoogleOn } from "./google.js";
 import { assertNotBlocked, listSuspended, recordFailure } from "./moderation.js";
 
 const EXPIRY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
@@ -83,9 +84,10 @@ export async function renewCertificate(user, cert, { clientFor, acmMode }) {
     );
   }
 
-  const client = clientFor(cert.accountEmail || user.email, cert.mode === "staging" ? "staging" : acmMode || "live");
-  const { orderUrl, order } = await client.createOrder(cert.domains);
-  const challenges = await client.buildChallenges(order, verificationType);
+  const mode = cert.mode === "staging" ? "staging" : acmMode || "live";
+  if (cert.ca === "google") await assertGoogleOn(mode);
+  const client = clientFor(cert.accountEmail || user.email, mode, cert.ca);
+  const { orderUrl, challenges } = await client.startOrder(cert.domains, verificationType, user.id);
   let published = [];
   try {
     if (verificationType === "dns") {
@@ -109,6 +111,7 @@ export async function renewCertificate(user, cert, { clientFor, acmMode }) {
       reminder: Boolean(cert.reminder),
       autoRenew: true,
       mode: cert.mode,
+      ca: cert.ca,
       demo: false,
       createdAt: Date.now(),
       orderUrl,

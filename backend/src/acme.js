@@ -1,5 +1,6 @@
 import {
   createHash,
+  createHmac,
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
@@ -9,10 +10,34 @@ import {
 import * as kv from "./kv.js";
 import { createCsrDer } from "./csr.js";
 
-const DIRECTORY_URLS = {
-  live: "https://acme-v02.api.letsencrypt.org/directory",
-  staging: "https://acme-staging-v02.api.letsencrypt.org/directory",
+export const PROVIDERS = {
+  letsencrypt: {
+    name: "Let's Encrypt",
+    live: "https://acme-v02.api.letsencrypt.org/directory",
+    staging: "https://acme-staging-v02.api.letsencrypt.org/directory",
+  },
+  google: {
+    name: "Google Trust Services",
+    live: "https://dv.acme-v02.api.pki.goog/directory",
+    staging: "https://dv.acme-v02.test-api.pki.goog/directory",
+  },
 };
+
+const PROOF_TTL_SEC = 90 * 24 * 60 * 60;
+
+// Let's Encrypt accounts follow the contact email. Google allows one account
+// per setup key, so the whole site shares one.
+export function accountRecordId({ ca, mode, email }) {
+  if (ca === "google") return `google-${mode}`;
+  return createHash("sha256").update(`${mode}:${email}`).digest("hex").slice(0, 16);
+}
+
+const proofId = (authUrl) => createHash("sha256").update(authUrl).digest("hex");
+
+export async function pruneProofs() {
+  const oldest = Date.now() - PROOF_TTL_SEC * 1000;
+  for (const { id, value } of await kv.list("proofs")) if (value.at < oldest) await kv.del("proofs", id);
+}
 
 function b64url(buf) {
   const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
@@ -29,7 +54,9 @@ function jwkThumbprint(jwk) {
 }
 
 export class AcmeClient {
-  constructor({ email, mode = "live" }) {
+  constructor({ email, mode = "live", ca = "letsencrypt" }) {
+    this.ca = ca === "google" ? "google" : "letsencrypt";
+    this.provider = PROVIDERS[this.ca];
     this.email = email.toLowerCase();
     this.mode = mode === "staging" ? "staging" : "live";
     this.directory = null;
@@ -40,38 +67,50 @@ export class AcmeClient {
   }
 
   accountId() {
-    return createHash("sha256").update(`${this.mode}:${this.email}`).digest("hex").slice(0, 16);
+    return accountRecordId(this);
+  }
+
+  async send(url, options) {
+    try {
+      return await fetch(url, options);
+    } catch {
+      throw Object.assign(new Error(`Could not connect to ${this.provider.name}.`), { status: 502 });
+    }
+  }
+
+  useAccountKey(key) {
+    this.accountKey = key;
+    const jwk = createPublicKey(key).export({ format: "jwk" });
+    this.jwk = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
   }
 
   async loadOrCreateAccountKey() {
     const saved = await kv.get("accounts", this.accountId());
     if (saved) {
-      this.accountKey = createPrivateKey(saved.privateKeyPem);
+      this.useAccountKey(createPrivateKey(saved.privateKeyPem));
       this.accountUrl = saved.accountUrl || null;
     } else {
-      const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-      this.accountKey = privateKey;
+      this.useAccountKey(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey);
       this.accountUrl = null;
     }
-    const jwk = createPublicKey(this.accountKey).export({ format: "jwk" });
-    this.jwk = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
   }
 
-  async persistAccount() {
+  async persistAccount(extra = {}) {
     const pem = this.accountKey.export({ type: "pkcs8", format: "pem" });
     await kv.put("accounts", this.accountId(), {
       email: this.email,
       mode: this.mode,
       accountUrl: this.accountUrl,
       privateKeyPem: pem,
+      ...extra,
     });
   }
 
   async fetchDirectory() {
-    const res = await fetch(DIRECTORY_URLS[this.mode], {
+    const res = await this.send(this.provider[this.mode], {
       headers: { "User-Agent": "SSLgenro/1.0" },
     });
-    if (!res.ok) throw new Error(`Could not reach Let's Encrypt directory (${res.status}).`);
+    if (!res.ok) throw new Error(`${this.provider.name} is not responding (${res.status}).`);
     this.directory = await res.json();
     this.nonce = res.headers.get("replay-nonce") || this.nonce;
   }
@@ -82,12 +121,12 @@ export class AcmeClient {
       this.nonce = null;
       return n;
     }
-    const res = await fetch(this.directory.newNonce, {
+    const res = await this.send(this.directory.newNonce, {
       method: "HEAD",
       headers: { "User-Agent": "SSLgenro/1.0" },
     });
     const n = res.headers.get("replay-nonce");
-    if (!n) throw new Error("Let's Encrypt did not return a nonce.");
+    if (!n) throw new Error(`${this.provider.name} did not return a nonce.`);
     return n;
   }
 
@@ -113,7 +152,7 @@ export class AcmeClient {
         "User-Agent": "SSLgenro/1.0",
       };
       if (accept) headers.Accept = accept;
-      const res = await fetch(url, {
+      const res = await this.send(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -129,7 +168,7 @@ export class AcmeClient {
       if (res.status === 400 && String(data?.type || "").includes("badNonce")) continue;
       return { res, data, location: res.headers.get("location"), text };
     }
-    throw new Error("Let's Encrypt rejected the request (bad nonce).");
+    throw new Error(`${this.provider.name} rejected the request (bad nonce).`);
   }
 
   async ensureAccount() {
@@ -139,20 +178,44 @@ export class AcmeClient {
       const { res } = await this.post(this.accountUrl, undefined);
       if (res.ok) return;
     }
+    if (this.ca === "google") {
+      throw Object.assign(new Error("Google Trust Services needs to be connected again in Settings."), { status: 502 });
+    }
+    await this.createAccount();
+    await this.persistAccount();
+  }
+
+  async createAccount(binding) {
     const { res, data, location } = await this.post(
       this.directory.newAccount,
       {
         termsOfServiceAgreed: true,
         contact: [`mailto:${this.email}`],
+        ...(binding && { externalAccountBinding: this.bindAccount(binding) }),
       },
       { kid: false }
     );
-    if (!res.ok && res.status !== 201) {
-      const msg = data?.detail || "Could not create a Let's Encrypt account.";
+    if (!res.ok || !location) {
+      const msg = data?.detail || `Could not create a ${this.provider.name} account.`;
       throw Object.assign(new Error(msg), { status: 502, data });
     }
-    this.accountUrl = location || this.accountUrl;
-    await this.persistAccount();
+    this.accountUrl = location;
+  }
+
+  bindAccount({ keyId, hmacKey }) {
+    const prot = b64urlJson({ alg: "HS256", kid: keyId, url: this.directory.newAccount });
+    const pay = b64urlJson(this.jwk);
+    const signature = b64url(createHmac("sha256", hmacKey).update(`${prot}.${pay}`).digest());
+    return { protected: prot, payload: pay, signature };
+  }
+
+  // Creates a new account from a one-time setup key.
+  async register(binding) {
+    this.useAccountKey(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey);
+    this.accountUrl = null;
+    await this.fetchDirectory();
+    await this.createAccount(binding);
+    await this.persistAccount({ enabled: true });
   }
 
   keyAuthorization(token) {
@@ -165,7 +228,7 @@ export class AcmeClient {
       identifiers: domains.map((value) => ({ type: "dns", value })),
     });
     if (!res.ok && res.status !== 201) {
-      const msg = data?.detail || "Let's Encrypt could not create this order.";
+      const msg = data?.detail || `${this.provider.name} could not create this order.`;
       throw Object.assign(new Error(msg), { status: 502, data });
     }
     return { orderUrl: location, order: data };
@@ -183,14 +246,55 @@ export class AcmeClient {
     return data;
   }
 
-  async buildChallenges(order, verificationType) {
+  // Providers remember a passed check and reuse it for the next order on the
+  // same account. Accounts can be shared between members here, so each check
+  // belongs to the member who started it and nobody else can benefit from it.
+  async claimProof(authUrl, authz, type, userId) {
+    const id = proofId(authUrl);
+    const usable = (authz.challenges || []).some((c) => c.type === type);
+    const owner = await kv.get("proofs", id);
+    if (owner) return owner.userId === userId && (usable || authz.status === "pending");
+    if (authz.status !== "pending") return false;
+    if (await kv.put("proofs", id, { userId, at: Date.now() }, { ttl: PROOF_TTL_SEC, onlyNew: true })) return true;
+    return (await kv.get("proofs", id))?.userId === userId;
+  }
+
+  async assertOwnProofs(challenges, userId) {
+    for (const { authUrl } of challenges) {
+      if ((await kv.get("proofs", proofId(authUrl)))?.userId !== userId) {
+        throw Object.assign(new Error("This request is out of date. Start a new one."), { status: 409 });
+      }
+    }
+  }
+
+  async startOrder(domains, verificationType, userId) {
+    const type = verificationType === "dns" ? "dns-01" : "http-01";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { orderUrl, order } = await this.createOrder(domains);
+      const authorizations = [];
+      let clean = true;
+      for (const authUrl of order.authorizations) {
+        const authz = await this.getAuthorization(authUrl);
+        authorizations.push({ authUrl, authz });
+        if (await this.claimProof(authUrl, authz, type, userId)) continue;
+        clean = false;
+        // Cancelling it makes the provider ask for a fresh check next time.
+        await this.post(authUrl, { status: "deactivated" });
+      }
+      if (clean) return { orderUrl, challenges: this.buildChallenges(authorizations, type) };
+    }
+    throw Object.assign(
+      new Error(`${this.provider.name} couldn't start a new ownership check for this website. Try again later.`),
+      { status: 409 }
+    );
+  }
+
+  buildChallenges(authorizations, type) {
     const challenges = [];
-    for (const authUrl of order.authorizations) {
-      const authz = await this.getAuthorization(authUrl);
+    for (const { authUrl, authz } of authorizations) {
       const domain = authz.identifier.value;
       const wildcard = Boolean(authz.wildcard);
       const name = wildcard ? `*.${domain}` : domain;
-      const type = verificationType === "dns" ? "dns-01" : "http-01";
       const challenge = (authz.challenges || []).find((c) => c.type === type);
       if (!challenge) {
         throw Object.assign(new Error(`No ${type} challenge available for ${name}.`), { status: 502 });
@@ -277,7 +381,7 @@ export class AcmeClient {
 
   async validateChallenge(challengeUrl) {
     const { res, data } = await this.post(challengeUrl, {});
-    if (!res.ok) throw Object.assign(new Error(data?.detail || "Let's Encrypt rejected the challenge."), { status: 502, data });
+    if (!res.ok) throw Object.assign(new Error(data?.detail || `${this.provider.name} rejected the challenge.`), { status: 502, data });
     return data;
   }
 
@@ -297,14 +401,14 @@ export class AcmeClient {
             /* ignore */
           }
         }
-        throw Object.assign(new Error(details.filter(Boolean).join(" ") || "Let's Encrypt marked the order invalid."), {
+        throw Object.assign(new Error(details.filter(Boolean).join(" ") || `${this.provider.name} marked the order invalid.`), {
           status: 400,
         });
       }
       await new Promise((r) => setTimeout(r, 2500));
       order = await this.getOrder(orderUrl);
     }
-    throw Object.assign(new Error("Timed out waiting for Let's Encrypt to validate ownership."), { status: 504 });
+    throw Object.assign(new Error(`Timed out waiting for ${this.provider.name} to validate ownership.`), { status: 504 });
   }
 
   async issueCertificate(orderUrl, domains) {
@@ -312,7 +416,11 @@ export class AcmeClient {
     if (order.status !== "ready" && order.status !== "valid") {
       order = await this.waitReady(orderUrl);
     }
-    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    // Google gives RSA certificates 90 days but ECDSA ones only 60.
+    const { privateKey } =
+      this.ca === "google"
+        ? generateKeyPairSync("rsa", { modulusLength: 2048 })
+        : generateKeyPairSync("ec", { namedCurve: "P-256" });
     const keyPem = privateKey.export({ type: "pkcs8", format: "pem" });
     const csrDer = createCsrDer(domains, keyPem);
     const csr = b64url(csrDer);
@@ -379,7 +487,7 @@ export class AcmeClient {
     if (!res.ok && res.status !== 200) {
       const already = String(data?.type || "").includes("alreadyRevoked");
       if (already) return { already: true };
-      throw Object.assign(new Error(data?.detail || "Let's Encrypt could not revoke this certificate."), {
+      throw Object.assign(new Error(data?.detail || `${this.provider.name} could not revoke this certificate.`), {
         status: 502,
         data,
       });

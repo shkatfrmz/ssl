@@ -1,5 +1,6 @@
 import { randomUUID, generateKeyPairSync, createHash, timingSafeEqual } from "node:crypto";
-import { AcmeClient } from "./acme.js";
+import { AcmeClient, pruneProofs } from "./acme.js";
+import { assertGoogleOn, connectGoogle, googleStatus, setGoogleEnabled } from "./google.js";
 import { parseDomains, assertDomains, assertEmail, needsDns } from "./validate.js";
 import { saveOrder, getOrder, pruneOrders } from "./store.js";
 import {
@@ -140,6 +141,7 @@ function publicOrder(order, extra = {}) {
     autoPublished: Boolean(order.autoPublished),
     autoPublishError: order.autoPublishError || null,
     mode: order.mode,
+    ca: order.ca || "letsencrypt",
     demo: Boolean(order.demo),
     createdAt: order.createdAt,
     challenges: (order.challenges || []).map((c) => ({
@@ -234,9 +236,9 @@ function buildDemoCertificate(domains) {
 }
 
 const clients = new Map();
-export function clientFor(email, mode) {
-  const key = `${mode}:${email.toLowerCase()}`;
-  if (!clients.has(key)) clients.set(key, new AcmeClient({ email, mode }));
+export function clientFor(email, mode, ca = "letsencrypt") {
+  const key = ca === "google" ? `google:${mode}` : `${mode}:${email.toLowerCase()}`;
+  if (!clients.has(key)) clients.set(key, new AcmeClient({ email, mode, ca }));
   return clients.get(key);
 }
 
@@ -445,8 +447,13 @@ async function handleCreate(req, res, user) {
   const contactEmail = String(body.email || user.email).trim().toLowerCase();
   assertEmail(contactEmail, { strictContact: !demo });
   const verificationType = needsDns(domains, body.verificationType === "dns" ? "dns" : "http") ? "dns" : "http";
+  const ca = body.ca === "google" ? "google" : "letsencrypt";
   if (!body.agreeTos) {
-    throw Object.assign(new Error("You must accept the Let's Encrypt Subscriber Agreement."), { status: 400 });
+    throw Object.assign(new Error("Accept the certificate provider's agreement to continue."), { status: 400 });
+  }
+  if (ca === "google") {
+    await assertGoogleOn(ACME_MODE);
+    if (!demo) await limit("googleSite", "all");
   }
 
   const id = randomUUID();
@@ -462,6 +469,8 @@ async function handleCreate(req, res, user) {
     reminder: Boolean(body.reminder),
     autoRenew: isAdmin(user) && Boolean(body.autoRenew),
     mode: demo ? "demo" : ACME_MODE,
+    ca,
+    agreedAt: Date.now(),
     demo,
     createdAt: Date.now(),
     accountEmail: contactEmail,
@@ -473,11 +482,10 @@ async function handleCreate(req, res, user) {
     return json(res, 201, publicOrder(base));
   }
 
-  const client = clientFor(base.email, ACME_MODE);
-  const { orderUrl, challenges } = await recordingFailure({ ...attempt, step: "request" }, async () => {
-    const created = await client.createOrder(domains);
-    return { orderUrl: created.orderUrl, challenges: await client.buildChallenges(created.order, verificationType) };
-  });
+  const client = clientFor(base.email, ACME_MODE, ca);
+  const { orderUrl, challenges } = await recordingFailure({ ...attempt, step: "request" }, () =>
+    client.startOrder(domains, verificationType, user.id)
+  );
   base.orderUrl = orderUrl;
   base.challenges = challenges;
   if (verificationType === "dns" && user.dns?.provider === "cloudflare" && user.dns?.token) {
@@ -499,7 +507,7 @@ async function handleCheck(id, res, user) {
     await saveOrder(order);
     return json(res, 200, { ok: true, demo: true, message: "Demo self-test passed. Continue to issue a sample certificate." });
   }
-  const client = clientFor(order.email, order.mode);
+  const client = clientFor(order.email, order.mode, order.ca);
   await client.ensureAccount();
   const failures = [];
   for (const challenge of order.challenges) {
@@ -553,7 +561,8 @@ async function handleIssue(id, res, user) {
   const attempt = { id: order.id, userId: user.id, domains: order.domains };
   await recordingFailure({ ...attempt, step: "blocked" }, () => assertNotBlocked(order.domains));
   const certificate = await recordingFailure({ ...attempt, step: "issue" }, async () => {
-    const client = clientFor(order.email, order.mode);
+    const client = clientFor(order.email, order.mode, order.ca);
+    await client.assertOwnProofs(order.challenges, user.id);
     await client.ensureAccount();
     for (const challenge of order.challenges) {
       await client.validateChallenge(challenge.url);
@@ -616,13 +625,24 @@ async function handleRevoke(id, req, res, user) {
     return json(res, 200, { cert: publicCert(cert) });
   }
   if (!cert.demo && cert.certificate && cert.certificate.includes("BEGIN CERTIFICATE") && !cert.certificate.includes("DEMO")) {
-    const client = clientFor(cert.accountEmail || user.email, cert.mode === "demo" ? "live" : cert.mode);
+    const client = clientFor(cert.accountEmail || user.email, cert.mode === "demo" ? "live" : cert.mode, cert.ca);
     await client.revokeCertificate(cert.certificate);
   }
   cert.status = "revoked";
   cert.revokedAt = new Date().toISOString();
   await saveCert(cert);
   return json(res, 200, { cert: publicCert(cert) });
+}
+
+async function handleGoogle(req, res, admin) {
+  if (req.method === "POST") {
+    const { keyId, hmacKey } = await readBody(req);
+    return json(res, 200, await connectGoogle({ keyId, hmacKey, email: admin.email, mode: ACME_MODE }));
+  }
+  if (req.method === "PATCH") {
+    return json(res, 200, await setGoogleEnabled((await readBody(req)).enabled === true, ACME_MODE));
+  }
+  return json(res, 200, await googleStatus(ACME_MODE));
 }
 
 function cronAuthorized(req) {
@@ -636,6 +656,7 @@ export async function housekeeping() {
   await pruneOrders();
   await pruneResets();
   await pruneFailures();
+  await pruneProofs();
   await ensureAdmin();
 }
 
@@ -662,6 +683,10 @@ export async function handler(req, res) {
 
     if (req.method === "GET" && pathname === "/api/health") {
       return json(res, 200, { ok: true, service: "sslgenro", acmeMode: ACME_MODE });
+    }
+
+    if (req.method === "GET" && pathname === "/api/site") {
+      return json(res, 200, { google: (await googleStatus(ACME_MODE)).enabled });
     }
 
     if (req.method === "GET" && pathname === "/api/cron/maintenance") return await handleCron(req, res);
@@ -700,6 +725,9 @@ export async function handler(req, res) {
     }
     if (req.method === "PATCH" && pathname === "/api/settings") {
       return await handleSettings(req, res, user);
+    }
+    if (["GET", "POST", "PATCH"].includes(req.method) && pathname === "/api/settings/google") {
+      return await handleGoogle(req, res, user);
     }
     if (req.method === "POST" && pathname === "/api/settings/test-mail") {
       return await handleTestMail(req, res, user);
@@ -753,7 +781,7 @@ export async function handler(req, res) {
       const cert = await ownedCert(certMatch[1], user);
       if (cert.status === "active" && !cert.demo && cert.certificate && !cert.certificate.includes("DEMO")) {
         try {
-          const client = clientFor(cert.accountEmail || user.email, cert.mode === "demo" ? "live" : cert.mode);
+          const client = clientFor(cert.accountEmail || user.email, cert.mode === "demo" ? "live" : cert.mode, cert.ca);
           await client.revokeCertificate(cert.certificate);
         } catch {
           /* still allow local delete */

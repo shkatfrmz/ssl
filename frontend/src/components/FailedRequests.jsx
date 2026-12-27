@@ -5,7 +5,7 @@ import Email from "./Email.jsx";
 const STEPS = {
   request: "Starting the request",
   check: "Checking the file or DNS record",
-  issue: "Let’s Encrypt’s own check",
+  issue: "The provider’s own check",
   renewal: "Automatic renewal",
   blocked: "Blocked website",
 };

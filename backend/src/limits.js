@@ -13,6 +13,8 @@ const RULES = {
   resetIp: [10, HOUR],
   orderUser: [20, HOUR],
   mailUser: [10, HOUR],
+  // Google allows the site 100 new requests an hour; the rest is for renewals.
+  googleSite: [80, HOUR],
 };
 
 // Returns null when the visitor's address cannot be known, which skips the

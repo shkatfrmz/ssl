@@ -1,0 +1,173 @@
+// Runs both providers against a small in-memory ACME server.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { createHmac, createPublicKey } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const HMAC = Buffer.from("k".repeat(32));
+const accounts = new Map();
+const authzs = [];
+const orders = [];
+let server, base, app, appServer, root;
+
+const read = (value) => JSON.parse(Buffer.from(value, "base64url").toString() || "null");
+
+async function ca(req, res) {
+  let raw = "";
+  for await (const c of req) raw += c;
+  const send = (status, body, headers = {}) =>
+    res.writeHead(status, { "replay-nonce": "n", "content-type": "application/json", ...headers }).end(JSON.stringify(body));
+  if (req.url === "/directory") {
+    return send(200, { newNonce: `${base}/nonce`, newAccount: `${base}/account`, newOrder: `${base}/order`, revokeCert: `${base}/revoke` });
+  }
+  if (req.url === "/nonce") return send(200, {});
+  const jws = JSON.parse(raw);
+  const header = read(jws.protected);
+  const body = jws.payload ? read(jws.payload) : null;
+  if (req.url === "/account") {
+    const eab = body.externalAccountBinding;
+    if (eab) {
+      const expected = createHmac("sha256", HMAC).update(`${eab.protected}.${eab.payload}`).digest("base64url");
+      assert.deepEqual(read(eab.payload), header.jwk);
+      if (eab.signature !== expected) return send(403, { detail: "Bad external account binding." });
+    }
+    const url = `${base}/account/${accounts.size}`;
+    accounts.set(url, { eab: Boolean(eab) });
+    return send(201, {}, { location: url });
+  }
+  if (req.url.startsWith("/account/")) return send(200, {});
+  const [, kind, index] = req.url.split("/");
+  if (req.url === "/order") {
+    const names = body.identifiers.map((i) => i.value);
+    const authorizations = names.map((name) => {
+      // Like the real ones: anything already open or passed is handed out again.
+      let id = authzs.findIndex((a) => a.account === header.kid && a.name === name && ["pending", "valid"].includes(a.status));
+      if (id < 0) id = authzs.push({ account: header.kid, name, status: "pending" }) - 1;
+      return `${base}/authz/${id}`;
+    });
+    orders.push({ names, authorizations });
+    return send(201, { status: "pending", authorizations }, { location: `${base}/order/${orders.length - 1}` });
+  }
+  if (kind === "authz") {
+    if (body?.status === "deactivated") authzs[index].status = "deactivated";
+    const { name, status } = authzs[index];
+    return send(200, { status, identifier: { value: name }, challenges: ["http-01", "dns-01"].map((type) => ({ type, token: `t${index}`, status, url: `${base}/challenge/${index}` })) });
+  }
+  if (kind === "challenge") {
+    if (authzs[index].status === "pending") authzs[index].status = "valid";
+    return send(200, {});
+  }
+  const order = orders[index];
+  if (kind === "order" && order.certificate) return send(200, { status: "valid", certificate: `${base}/cert/${index}` });
+  if (kind === "order") {
+    const states = order.authorizations.map((a) => authzs[a.split("/").pop()].status);
+    const status = states.every((s) => s === "valid") ? "ready" : states.includes("deactivated") ? "invalid" : "pending";
+    return send(200, { status, authorizations: order.authorizations, finalize: `${base}/finalize/${index}` });
+  }
+  if (kind === "finalize") {
+    const pem = `-----BEGIN CERTIFICATE REQUEST-----\n${Buffer.from(body.csr, "base64url").toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END CERTIFICATE REQUEST-----\n`;
+    order.csr = execFileSync("openssl", ["req", "-noout", "-verify", "-text"], { input: pem, stdio: ["pipe", "pipe", "ignore"] }).toString();
+    order.certificate = true;
+    return send(200, { status: "valid", certificate: `${base}/cert/${index}` });
+  }
+  if (kind === "cert") return res.writeHead(200, { "replay-nonce": "n" }).end("-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n");
+  return send(200, {});
+}
+
+const listen = (s) => new Promise((r) => s.listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${s.address().port}`)));
+
+before(async () => {
+  root = process.cwd();
+  process.chdir(mkdtempSync(join(tmpdir(), "sslgenro-")));
+  server = createServer(ca);
+  base = await listen(server);
+  const { PROVIDERS } = await import("../backend/src/acme.js");
+  for (const provider of Object.values(PROVIDERS)) provider.live = provider.staging = `${base}/directory`;
+  const { handler } = await import("../backend/src/app.js");
+  appServer = createServer(handler);
+  app = await listen(appServer);
+});
+
+after(() => {
+  process.chdir(root);
+  server.close();
+  appServer.close();
+});
+
+async function call(method, path, token, body) {
+  const res = await fetch(app + path, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: token ? `Bearer ${token}` : "" },
+    body: body && JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
+
+const join2 = async (email) => (await call("POST", "/api/auth/signup", null, { email, password: "password1" })).data.token;
+const order = (token, domains, extra = {}) =>
+  call("POST", "/api/orders", token, { domains, email: "shared@real.co", agreeTos: true, ...extra });
+
+test("both providers issue, and one member can't reuse another's proof", async () => {
+  const admin = await join2("admin@real.co");
+  const alice = await join2("alice@real.co");
+  const mallory = await join2("mallory@real.co");
+
+  assert.equal((await order(alice, "alice.com", { ca: "google" })).status, 400);
+  assert.equal((await call("GET", "/api/settings/google", alice)).status, 403);
+  assert.equal((await call("POST", "/api/settings/google", alice, {})).status, 403);
+  const key = { keyId: "abcdef123456", hmacKey: HMAC.toString("base64url") };
+  assert.equal((await call("POST", "/api/settings/google", admin, { ...key, hmacKey: "x".repeat(43) })).status, 400);
+  assert.deepEqual((await call("GET", "/api/site")).data, { google: false });
+  assert.deepEqual((await call("POST", "/api/settings/google", admin, key)).data, { connected: true, enabled: true });
+  assert.deepEqual((await call("GET", "/api/site")).data, { google: true });
+
+  for (const provider of ["letsencrypt", "google"]) {
+    const name = `${provider}-shop.com`;
+    const first = await order(alice, name, { ca: provider });
+    assert.equal(first.status, 201);
+
+    // While Alice's check is open, and again once it has passed.
+    const early = await order(mallory, name, { ca: provider });
+    assert.equal(early.status, 201);
+    assert.notEqual(early.data.challenges[0].token, first.data.challenges[0].token);
+
+    const again = await order(alice, name, { ca: provider });
+    const issued = await call("POST", `/api/orders/${again.data.id}/issue`, alice);
+    assert.equal(issued.status, 200, JSON.stringify(issued.data));
+    assert.equal(createPublicKey(issued.data.certificate.privateKey).asymmetricKeyType, provider === "google" ? "rsa" : "ec");
+
+    const stolen = await order(mallory, name, { ca: provider });
+    assert.equal(stolen.status, 201);
+    const state = authzs[Number(stolen.data.challenges[0].token.slice(1))];
+    assert.equal(state.status, "pending", "a fresh check is required");
+  }
+  const googleCsr = orders.findLast((o) => o.csr && o.names[0].startsWith("google")).csr;
+  assert.match(googleCsr, /Public-Key: \(2048 bit\)/);
+  assert.match(googleCsr, /DNS:google-shop.com/);
+
+  // Alice keeps her own passed check when she asks again.
+  const mine = await order(alice, "alice.com");
+  await call("POST", `/api/orders/${mine.data.id}/issue`, alice);
+  const repeat = await order(alice, "alice.com");
+  assert.equal(repeat.data.challenges[0].token, mine.data.challenges[0].token);
+
+  const certs = (await call("GET", "/api/certs", alice)).data.certs;
+  assert.deepEqual(certs.map((c) => c.ca).sort(), ["google", "letsencrypt", "letsencrypt"]);
+  assert.ok(!JSON.stringify(await call("GET", "/api/admin/certs", admin)).includes("PRIVATE KEY"));
+
+  assert.equal((await call("PATCH", "/api/settings/google", admin, { enabled: false })).data.enabled, false);
+  assert.equal((await order(alice, "alice.com", { ca: "google" })).status, 400);
+  assert.equal((await order(alice, "alice.com")).status, 201);
+});
+
+test("a request opened before proofs were tracked has to start again", async () => {
+  const token = await join2("old@real.co");
+  const made = await order(token, "old.com");
+  const kv = await import("../backend/src/kv.js");
+  for (const { id } of await kv.list("proofs")) await kv.del("proofs", id);
+  assert.equal((await call("POST", `/api/orders/${made.data.id}/issue`, token)).status, 409);
+});

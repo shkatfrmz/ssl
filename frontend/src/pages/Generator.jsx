@@ -1,16 +1,22 @@
 import { useMemo, useState } from "react";
 import { checkOrder, createOrder, issueOrder } from "../api.js";
-import { certificateLife } from "../util.js";
+import { PROVIDER_NAMES, certificateLife } from "../util.js";
 import ChallengeStep from "../components/ChallengeStep.jsx";
 import ResultStep from "../components/ResultStep.jsx";
 
 const INITIAL = {
   domains: "",
+  ca: "letsencrypt",
   email: "",
   verificationType: "http",
   reminder: true,
   autoRenew: true,
   agreeTos: false,
+};
+
+const AGREEMENTS = {
+  letsencrypt: "https://letsencrypt.org/documents/LE-SA-v1.3-September-21-2022.pdf",
+  google: "https://pki.goog/repository/",
 };
 
 function stepIndex(order) {
@@ -19,7 +25,7 @@ function stepIndex(order) {
   return 2;
 }
 
-export default function Generator({ user }) {
+export default function Generator({ user, google }) {
   const [form, setForm] = useState({ ...INITIAL, email: user?.email || "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,6 +34,7 @@ export default function Generator({ user }) {
 
   const wildcard = useMemo(() => form.domains.includes("*"), [form.domains]);
   const verificationType = wildcard ? "dns" : form.verificationType;
+  const ca = google ? form.ca : "letsencrypt";
   const currentStep = stepIndex(order);
 
   function update(field, value) {
@@ -48,6 +55,7 @@ export default function Generator({ user }) {
         domains: sanitizeDomains(form.domains),
         email: form.email,
         verificationType,
+        ca,
         reminder: form.reminder,
         autoRenew: user?.role === "admin" && form.autoRenew,
         agreeTos: form.agreeTos,
@@ -103,7 +111,8 @@ export default function Generator({ user }) {
     setForm({ ...INITIAL, email: user?.email || "" });
   }
 
-  const life = certificateLife();
+  const provider = PROVIDER_NAMES[order?.ca || ca];
+  const life = certificateLife(ca);
   const admin = user?.role === "admin";
   const cloudflare = Boolean(user?.dns?.configured);
 
@@ -145,7 +154,7 @@ export default function Generator({ user }) {
                 />
                 <p className="hint">Separate with commas. Most sites need both the plain and www address.</p>
               </div>
-              <div className="field">
+              {ca !== "google" && <div className="field">
                 <label htmlFor="emailAddress">Contact email</label>
                 <input
                   id="emailAddress"
@@ -156,7 +165,7 @@ export default function Generator({ user }) {
                   required
                 />
                 <p className="hint">Let’s Encrypt uses this for your account. It must be a real mailbox.</p>
-              </div>
+              </div>}
               <fieldset>
                 <legend>How will you prove it’s yours?</legend>
                 <div className="choices">
@@ -188,6 +197,27 @@ export default function Generator({ user }) {
                 </div>
                 {wildcard && <p className="hint">Wildcards can only be proved with a DNS record.</p>}
               </fieldset>
+              {google && (
+                <fieldset>
+                  <legend>Who should issue it?</legend>
+                  <div className="choices">
+                    {Object.entries(PROVIDER_NAMES).map(([id, name]) => (
+                      <label className="choice" key={id}>
+                        <input
+                          type="radio"
+                          name="provider"
+                          checked={ca === id}
+                          onChange={() => setForm((prev) => ({ ...prev, ca: id, agreeTos: false }))}
+                        />
+                        <span>
+                          <strong>{name}</strong>
+                          <span className="hint">Free. Valid for {certificateLife(id).days}.</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
               <div className="checks">
                 <label className="check">
                   <input type="checkbox" checked={form.reminder} onChange={(e) => update("reminder", e.target.checked)} />
@@ -222,18 +252,13 @@ export default function Generator({ user }) {
                   />
                   <span>
                     I accept the{" "}
-                    <a
-                      href="https://letsencrypt.org/documents/LE-SA-v1.3-September-21-2022.pdf"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Let’s Encrypt Subscriber Agreement
-                    </a>
+                    <a href={AGREEMENTS[ca]} target="_blank" rel="noreferrer">{provider} Subscriber Agreement</a>
+                    {ca === "google" && " and authorize SSLgenro to request this certificate for me"}
                   </span>
                 </label>
               </div>
               <p className="banner ok">
-                Your certificate will be valid for {life.days} ({life.about}). Let’s Encrypt sets this limit.
+                Your certificate will be valid for {life.days} ({life.about}). {provider} sets this limit.
               </p>
               <div className="actions">
                 <button className="btn primary" type="submit" disabled={Boolean(busy)}>Continue</button>
@@ -257,9 +282,9 @@ export default function Generator({ user }) {
           {error && <p className="banner warn pre" role="alert">{error}</p>}
           {busy && (
             <p className="banner busy" role="status">
-              {busy === "create" && "Opening your request with Let’s Encrypt…"}
+              {busy === "create" && `Opening your request with ${provider}…`}
               {busy === "check" && "Checking from the public internet…"}
-              {busy === "issue" && "Let’s Encrypt is checking and signing. This can take a minute or two…"}
+              {busy === "issue" && `${provider} is checking and signing. This can take a minute or two…`}
             </p>
           )}
         </div>

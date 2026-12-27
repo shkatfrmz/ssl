@@ -3,9 +3,14 @@ import { certificateLife } from "../util.js";
 
 const life = certificateLife();
 
+const GOOGLE_QUESTION = [
+  "Let’s Encrypt or Google: which should I choose?",
+  "Both are free and trusted by browsers. If you’re not sure, keep Let’s Encrypt. Choose Google Trust Services if Let’s Encrypt is having trouble or its certificates last a shorter time. If your domain has a CAA record, it must allow the one you choose: letsencrypt.org or pki.goog.",
+];
+
 const QUESTIONS = [
   ["Is it a real Let’s Encrypt certificate?", "Yes. SSLgenro uses their live service. Only example.com gives a sample, so you can try every step without a domain."],
-  ["How long does a certificate last?", `${life.days} (${life.about}). Let’s Encrypt sets this for every certificate it issues, so it can’t be made longer. Request a new one here before it runs out and install it the same way.`],
+  ["How long does a certificate last?", `${life.days} (${life.about}). Let’s Encrypt sets this for every certificate it signs, so it can’t be made longer. Request a new one here before it runs out and install it the same way.`],
   ["Does Let’s Encrypt connect to SSLgenro?", "No. They check your domain directly, so the file or DNS record has to be on hosting you control."],
   ["Can I get a wildcard?", "Yes. Enter *.yourdomain.com, usually with yourdomain.com as well. Wildcards always need a DNS record."],
   ["Where is my private key kept?", "In your vault, so you can download it again. Treat it as a secret, and delete the certificate if you no longer need it."],
@@ -14,7 +19,8 @@ const QUESTIONS = [
   ["What if I forget my password?", "Choose Forgot password when you sign in. If email isn’t set up on this site, ask the administrator to set a new one."],
 ];
 
-export default function Guide() {
+export default function Guide({ google }) {
+  const questions = google ? [QUESTIONS[0], GOOGLE_QUESTION, ...QUESTIONS.slice(1)] : QUESTIONS;
   return (
     <>
       <section className="band white">
@@ -69,7 +75,7 @@ export default function Guide() {
             <Shield size={110} />
           </div>
           <div>
-            {QUESTIONS.map(([q, a], i) => (
+            {questions.map(([q, a], i) => (
               <details key={q} open={i === 0}>
                 <summary>{q}</summary>
                 <p>{a}</p>

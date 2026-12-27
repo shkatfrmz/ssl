@@ -15,9 +15,10 @@ const oid = (hex) => der(0x06, Buffer.from(hex, "hex"));
 const OID_COMMON_NAME = oid("550403");
 const OID_SUBJECT_ALT_NAME = oid("551d11");
 const OID_EXTENSION_REQUEST = oid("2a864886f70d01090e");
-const OID_ECDSA_SHA256 = oid("2a8648ce3d040302");
+const SIGNED_ECDSA_SHA256 = seq(oid("2a8648ce3d040302"));
+const SIGNED_RSA_SHA256 = seq(oid("2a864886f70d01010b"), der(0x05));
 
-// PKCS#10 request for a P-256 key, built without the openssl binary because
+// PKCS#10 request for a P-256 or RSA key, built without the openssl binary because
 // serverless runtimes do not ship one.
 export function createCsrDer(domains, privateKeyPem) {
   if (!domains.length || domains.some((d) => !/^[a-z0-9.*-]+$/i.test(d))) {
@@ -33,5 +34,6 @@ export function createCsrDer(domains, privateKeyPem) {
   const attributes = der(0xa0, seq(OID_EXTENSION_REQUEST, set(extensions)));
   const info = seq(der(0x02, Buffer.from([0])), subject, spki, attributes);
   const signature = sign("sha256", info, { key, dsaEncoding: "der" });
-  return seq(info, seq(OID_ECDSA_SHA256), der(0x03, Buffer.from([0]), signature));
+  const algorithm = key.asymmetricKeyType === "rsa" ? SIGNED_RSA_SHA256 : SIGNED_ECDSA_SHA256;
+  return seq(info, algorithm, der(0x03, Buffer.from([0]), signature));
 }

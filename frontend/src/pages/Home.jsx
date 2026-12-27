@@ -3,7 +3,7 @@ import { certificateLife } from "../util.js";
 
 const STEPS = [
   ["Name your site", "Enter up to ten addresses for one certificate, such as yourdomain.com and www.yourdomain.com."],
-  ["Prove it’s yours", "Upload one small file or add one DNS record. You can test it before Let’s Encrypt checks."],
+  ["Prove it’s yours", "Upload one small file or add one DNS record. You can test it before the official check."],
   ["Download and install", "Get the certificate, full chain and private key, ready for your host."],
 ];
 
@@ -19,7 +19,7 @@ const KINDS = [
   ["star", "Wildcard", "*.yourdomain.com", "Every subdomain at that level, proved over DNS."],
 ];
 
-export default function Home({ signedIn }) {
+export default function Home({ signedIn, google }) {
   const life = certificateLife();
   const start = signedIn ? "#new" : "#signup";
   return (
@@ -29,7 +29,7 @@ export default function Home({ signedIn }) {
           <div className="stack">
             <h1 className="display">Secure your website with a trusted SSL certificate</h1>
             <p className="lede">
-              Issued by Let’s Encrypt for any domain you control. We walk you through proving it’s yours, then keep the
+              Issued by {google ? "Let’s Encrypt or Google Trust Services" : "Let’s Encrypt"} for any domain you control. We walk you through proving it’s yours, then keep the
               certificate safe in your vault.
             </p>
             <p>
