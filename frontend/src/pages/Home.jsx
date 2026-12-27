@@ -2,7 +2,7 @@ import Shield from "../components/Shield.jsx";
 import { certificateLife } from "../util.js";
 
 const STEPS = [
-  ["Name your site", "Enter up to ten addresses for one certificate, such as yourdomain.com and www.yourdomain.com."],
+  ["Name your site", "Enter up to 100 addresses for one certificate, such as yourdomain.com and www.yourdomain.com."],
   ["Prove it’s yours", "Upload one small file or add one DNS record. You can test it before the official check."],
   ["Download and install", "Get the certificate, full chain and private key, ready for your host."],
 ];
@@ -15,7 +15,7 @@ const AUDIENCES = [
 
 const KINDS = [
   ["check", "Single name", "yourdomain.com", "One address, one certificate."],
-  ["list", "Several names", "yourdomain.com, www, blog", "Up to ten names on the same certificate."],
+  ["list", "Several names", "yourdomain.com, www, blog", "Up to 100 names on the same certificate."],
   ["star", "Wildcard", "*.yourdomain.com", "Every subdomain at that level, proved over DNS."],
 ];
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { formatDate } from "../util.js";
 import Email from "./Email.jsx";
+import Names from "./Names.jsx";
 
 const STEPS = {
   request: "Starting the request",
@@ -46,7 +47,7 @@ export default function FailedRequests({ failures }) {
             {rows.map((failure) => (
               <tr role="row" key={failure.id}>
                 <th role="rowheader" scope="row">
-                  {failure.domains.join(", ")}
+                  <Names domains={failure.domains} />
                   {failure.solved && <span className="tag good">Solved</span>}
                 </th>
                 <td role="cell" data-label="Person">

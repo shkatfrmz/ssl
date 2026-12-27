@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listAllCerts } from "../api.js";
 import Email from "../components/Email.jsx";
+import Names from "../components/Names.jsx";
 import FailedRequests from "../components/FailedRequests.jsx";
 import { daysUntil, formatDate, statusOf } from "../util.js";
 
@@ -170,7 +171,7 @@ export default function Dashboard() {
                 const [label, tone] = statusOf(cert);
                 return (
                   <tr role="row" key={cert.id}>
-                    <th role="rowheader" scope="row">{cert.domains.join(", ")}</th>
+                    <th role="rowheader" scope="row"><Names domains={cert.domains} /></th>
                     <td role="cell" data-label="Requested by">
                       <span className="wrap">
                         {cert.owner ? <Email value={cert.owner.email} /> : "Account removed"}

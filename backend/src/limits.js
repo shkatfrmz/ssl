@@ -15,6 +15,8 @@ const RULES = {
   mailUser: [10, HOUR],
   // Google allows the site 100 new requests an hour; the rest is for renewals.
   googleSite: [80, HOUR],
+  // It also allows 300 new ownership checks an hour, one for each name.
+  googleNames: [240, HOUR],
 };
 
 // Returns null when the visitor's address cannot be known, which skips the
@@ -28,11 +30,11 @@ export function clientIp(req) {
   return String(req.headers["x-forwarded-for"] || "").split(",").pop().trim() || null;
 }
 
-export async function limit(rule, subject) {
+export async function limit(rule, subject, { by = 1, message = "Too many attempts. Wait a while and try again." } = {}) {
   if (subject === null) return;
   const [max, windowSec] = RULES[rule];
   const id = createHash("sha256").update(String(subject).trim().toLowerCase()).digest("hex").slice(0, 32);
-  if ((await kv.hit(`${rule}:${id}`, windowSec)) > max) {
-    throw Object.assign(new Error("Too many attempts. Wait a while and try again."), { status: 429 });
+  if ((await kv.hit(`${rule}:${id}`, windowSec, by)) > max) {
+    throw Object.assign(new Error(message), { status: 429 });
   }
 }

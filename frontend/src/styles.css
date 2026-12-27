@@ -300,3 +300,10 @@ select { font: inherit; color: inherit; cursor: pointer; }
   .vault-table .row-buttons::before { content: none; }
   .vault-table .row-actions { justify-content: flex-start; flex-wrap: wrap; }
 }
+.names-box { min-height: 84px; font: inherit; }
+.hint.over { color: #8a2410; font-weight: 600; }
+.names summary, .challenge-row summary { cursor: pointer; }
+.names summary { padding: 4px 0; color: var(--green); font-weight: 600; }
+.challenge-row { border-top: 1px solid var(--line); }
+.challenge-row summary { padding: 13px 0; font-weight: 600; overflow-wrap: anywhere; }
+.challenge-row .challenge { padding: 4px 0 20px; border-top: 0; }

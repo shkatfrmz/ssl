@@ -1,5 +1,5 @@
 import Shield from "./Shield.jsx";
-import { download, formatDate } from "../util.js";
+import { download, formatDate, shortList } from "../util.js";
 
 function File({ title, hint, value, filename, primary }) {
   return (
@@ -28,7 +28,7 @@ export default function ResultStep({ order, onReset }) {
       <div className="result-head">
         <Shield size={72} />
         <div className="stack tight">
-          <h2 className="small">{order.domains.join(", ")} is ready</h2>
+          <h2 className="small">{shortList(order.domains)} {order.domains.length > 3 ? "are" : "is"} ready</h2>
           <p className="muted">
             {cert.notAfter ? `Valid until ${formatDate(cert.notAfter)}. ` : ""}A copy is in <a href="#vault">your vault</a>.
           </p>

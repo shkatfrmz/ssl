@@ -95,9 +95,7 @@ export async function renewCertificate(user, cert, { clientFor, acmMode }) {
       await new Promise((r) => setTimeout(r, 8000));
     }
     await client.ensureAccount();
-    for (const challenge of challenges) {
-      await client.validateChallenge(challenge.url);
-    }
+    await client.validateAll(challenges);
     await client.waitReady(orderUrl);
     const certificate = await client.issueCertificate(orderUrl, cert.domains);
     const id = randomUUID();

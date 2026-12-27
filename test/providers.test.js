@@ -171,3 +171,20 @@ test("a request opened before proofs were tracked has to start again", async () 
   for (const { id } of await kv.list("proofs")) await kv.del("proofs", id);
   assert.equal((await call("POST", `/api/orders/${made.data.id}/issue`, token)).status, 409);
 });
+
+test("up to 100 names, and wildcards that make a name redundant", async () => {
+  const token = await join2("many@real.co");
+  const names = (n) => Array.from({ length: n }, (_, i) => `n${i}.many.com`).join(", ");
+  assert.equal((await order(token, names(101))).status, 400);
+  const made = await order(token, names(100));
+  assert.equal(made.data.challenges.length, 100);
+  assert.deepEqual(made.data.challenges.map((c) => c.domain), made.data.domains);
+  const issued = await call("POST", `/api/orders/${made.data.id}/issue`, token);
+  assert.equal(issued.status, 200);
+  assert.match(orders.findLast((o) => o.csr).csr, /DNS:n99\.many\.com/);
+
+  const redundant = await order(token, "*.wild.com, www.wild.com", { verificationType: "dns" });
+  assert.equal(redundant.status, 400);
+  assert.match(redundant.data.error, /already covers www\.wild\.com/);
+  assert.equal((await order(token, "wild.com, *.wild.com, a.b.wild.com", { verificationType: "dns" })).status, 201);
+});

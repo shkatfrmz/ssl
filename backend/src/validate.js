@@ -1,6 +1,9 @@
 const DOMAIN_RE = /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// The most that Let's Encrypt and Google accept on one certificate.
+export const MAX_NAMES = 100;
+
 export function parseDomains(raw) {
   if (!raw || typeof raw !== "string") return [];
   const parts = raw
@@ -23,8 +26,8 @@ export function assertDomains(domains) {
   if (!domains.length) {
     throw Object.assign(new Error("Enter at least one domain name."), { status: 400 });
   }
-  if (domains.length > 10) {
-    throw Object.assign(new Error("You can include at most 10 names per certificate."), { status: 400 });
+  if (domains.length > MAX_NAMES) {
+    throw Object.assign(new Error(`You can include at most ${MAX_NAMES} names per certificate.`), { status: 400 });
   }
   for (const domain of domains) {
     if (domain.includes("localhost") || domain.endsWith(".local") || domain.endsWith(".internal") || domain.endsWith(".lan")) {
@@ -32,6 +35,11 @@ export function assertDomains(domains) {
     }
     if (!DOMAIN_RE.test(domain)) {
       throw Object.assign(new Error(`"${domain}" is not a valid domain name.`), { status: 400 });
+    }
+    // Let's Encrypt refuses the whole request when a wildcard makes a name redundant.
+    const wildcard = `*.${domain.slice(domain.indexOf(".") + 1)}`;
+    if (!domain.startsWith("*.") && domains.includes(wildcard)) {
+      throw Object.assign(new Error(`${wildcard} already covers ${domain}. Remove ${domain} and try again.`), { status: 400 });
     }
   }
 }

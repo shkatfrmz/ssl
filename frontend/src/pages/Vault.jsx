@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { deleteCert, getCert, listCerts, renewCert, revokeCert } from "../api.js";
 import Shield from "../components/Shield.jsx";
-import { EXPIRY_WARNING_DAYS, daysUntil, download, formatDate, statusOf } from "../util.js";
+import Names from "../components/Names.jsx";
+import { EXPIRY_WARNING_DAYS, daysUntil, download, formatDate, shortList, statusOf } from "../util.js";
 
 export default function Vault({ user }) {
   const [certs, setCerts] = useState([]);
@@ -126,7 +127,7 @@ export default function Vault({ user }) {
         <div className="banner soon" key={cert.id}>
           <p>
             <strong>
-              {cert.domains.join(", ")} expires in {daysUntil(cert.notAfter)}{" "}
+              {shortList(cert.domains)} expires in {daysUntil(cert.notAfter)}{" "}
               {daysUntil(cert.notAfter) === 1 ? "day" : "days"}.
             </strong>{" "}
             It won’t renew by itself, so request a new one.
@@ -162,7 +163,7 @@ export default function Vault({ user }) {
                 return (
                   <tr key={cert.id}>
                     <th scope="row">
-                      {cert.domains.join(", ")}
+                      <Names domains={cert.domains} />
                       <span className="hint">{noteFor(cert)}</span>
                       {cert.ca === "google" && <span className="hint">Google Trust Services</span>}
                     </th>
@@ -190,7 +191,7 @@ export default function Vault({ user }) {
 
       {detail && (
         <section className="panel stack" ref={detailRef} aria-label="Certificate files">
-          <h2 className="small">{detail.domains.join(", ")}</h2>
+          <h2 className="small">{shortList(detail.domains)}</h2>
           <div className="actions">
             <button className="btn primary" type="button" onClick={() => download(`${detail.domains[0]}-fullchain.pem`, detail.chain || "")}>
               Download full chain

@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 import * as kv from "./kv.js";
 import { createCsrDer } from "./csr.js";
+import { pool } from "./pool.js";
 
 export const PROVIDERS = {
   letsencrypt: {
@@ -60,7 +61,7 @@ export class AcmeClient {
     this.email = email.toLowerCase();
     this.mode = mode === "staging" ? "staging" : "live";
     this.directory = null;
-    this.nonce = null;
+    this.nonces = [];
     this.accountUrl = null;
     this.accountKey = null;
     this.jwk = null;
@@ -112,15 +113,16 @@ export class AcmeClient {
     });
     if (!res.ok) throw new Error(`${this.provider.name} is not responding (${res.status}).`);
     this.directory = await res.json();
-    this.nonce = res.headers.get("replay-nonce") || this.nonce;
+    this.keepNonce(res);
+  }
+
+  keepNonce(res) {
+    const nonce = res.headers.get("replay-nonce");
+    if (nonce && this.nonces.length < 20) this.nonces.push(nonce);
   }
 
   async freshNonce() {
-    if (this.nonce) {
-      const n = this.nonce;
-      this.nonce = null;
-      return n;
-    }
+    if (this.nonces.length) return this.nonces.pop();
     const res = await this.send(this.directory.newNonce, {
       method: "HEAD",
       headers: { "User-Agent": "SSLgenro/1.0" },
@@ -141,7 +143,7 @@ export class AcmeClient {
   }
 
   async post(url, payload, { kid = true, accept } = {}) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       const nonce = await this.freshNonce();
       const header = { alg: "ES256", nonce, url };
       if (kid && this.accountUrl) header.kid = this.accountUrl;
@@ -157,7 +159,7 @@ export class AcmeClient {
         headers,
         body: JSON.stringify(body),
       });
-      this.nonce = res.headers.get("replay-nonce") || this.nonce;
+      this.keepNonce(res);
       const text = await res.text();
       let data = null;
       try {
@@ -165,7 +167,16 @@ export class AcmeClient {
       } catch {
         data = { raw: text };
       }
-      if (res.status === 400 && String(data?.type || "").includes("badNonce")) continue;
+      if (res.status === 400 && String(data?.type || "").includes("badNonce")) {
+        this.nonces = [];
+        continue;
+      }
+      // Asked to slow down. Short waits are normal for certificates with many names.
+      const wait = Number(res.headers.get("retry-after"));
+      if ([429, 503].includes(res.status) && wait > 0 && wait <= 60 && attempt < 4) {
+        await new Promise((done) => setTimeout(done, wait * 1000));
+        continue;
+      }
       return { res, data, location: res.headers.get("location"), text };
     }
     throw new Error(`${this.provider.name} rejected the request (bad nonce).`);
@@ -260,28 +271,32 @@ export class AcmeClient {
   }
 
   async assertOwnProofs(challenges, userId) {
-    for (const { authUrl } of challenges) {
+    await pool(challenges, 10, async ({ authUrl }) => {
       if ((await kv.get("proofs", proofId(authUrl)))?.userId !== userId) {
         throw Object.assign(new Error("This request is out of date. Start a new one."), { status: 409 });
       }
-    }
+    });
   }
 
   async startOrder(domains, verificationType, userId) {
     const type = verificationType === "dns" ? "dns-01" : "http-01";
     for (let attempt = 0; attempt < 3; attempt++) {
       const { orderUrl, order } = await this.createOrder(domains);
-      const authorizations = [];
       let clean = true;
-      for (const authUrl of order.authorizations) {
+      const authorizations = await pool(order.authorizations, 10, async (authUrl) => {
         const authz = await this.getAuthorization(authUrl);
-        authorizations.push({ authUrl, authz });
-        if (await this.claimProof(authUrl, authz, type, userId)) continue;
-        clean = false;
-        // Cancelling it makes the provider ask for a fresh check next time.
-        await this.post(authUrl, { status: "deactivated" });
+        if (!(await this.claimProof(authUrl, authz, type, userId))) {
+          clean = false;
+          // Cancelling it makes the provider ask for a fresh check next time.
+          await this.post(authUrl, { status: "deactivated" });
+        }
+        return { authUrl, authz };
+      });
+      if (clean) {
+        const challenges = this.buildChallenges(authorizations, type);
+        challenges.sort((a, b) => domains.indexOf(a.domain) - domains.indexOf(b.domain));
+        return { orderUrl, challenges };
       }
-      if (clean) return { orderUrl, challenges: this.buildChallenges(authorizations, type) };
     }
     throw Object.assign(
       new Error(`${this.provider.name} couldn't start a new ownership check for this website. Try again later.`),
@@ -385,9 +400,14 @@ export class AcmeClient {
     return data;
   }
 
-  async waitReady(orderUrl, timeoutMs = 90000) {
+  async validateAll(challenges) {
+    await pool(challenges, 10, (challenge) => this.validateChallenge(challenge.url));
+  }
+
+  async waitReady(orderUrl) {
     const start = Date.now();
     let order = await this.getOrder(orderUrl);
+    const timeoutMs = 90_000 + (order.authorizations?.length || 0) * 900;
     while (Date.now() - start < timeoutMs) {
       if (order.status === "ready" || order.status === "valid") return order;
       if (order.status === "invalid") {

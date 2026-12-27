@@ -48,6 +48,7 @@ import {
   removeBlock,
   setSuspended,
 } from "./moderation.js";
+import { pool } from "./pool.js";
 import { runMaintenance, renewCertificate } from "./renew.js";
 import { publishChallenges, cleanupChallenges, verifyCloudflare } from "./dns.js";
 
@@ -453,7 +454,11 @@ async function handleCreate(req, res, user) {
   }
   if (ca === "google") {
     await assertGoogleOn(ACME_MODE);
-    if (!demo) await limit("googleSite", "all");
+    if (!demo) {
+      const message = "This site has reached Google's hourly limit. Choose Let's Encrypt, or try again in an hour.";
+      await limit("googleSite", "all", { message });
+      await limit("googleNames", "all", { by: domains.length, message });
+    }
   }
 
   const id = randomUUID();
@@ -509,12 +514,12 @@ async function handleCheck(id, res, user) {
   }
   const client = clientFor(order.email, order.mode, order.ca);
   await client.ensureAccount();
-  const failures = [];
-  for (const challenge of order.challenges) {
+  const results = await pool(order.challenges, 20, async (challenge) => {
     const result =
       challenge.type === "dns-01" ? await client.selfTestDns(challenge) : await client.selfTestHttp(challenge);
-    if (!result.ok) failures.push({ domain: challenge.domain, errors: result.errors });
-  }
+    return { domain: challenge.domain, ...result };
+  });
+  const failures = results.filter((result) => !result.ok).map(({ domain, errors }) => ({ domain, errors }));
   if (failures.length) {
     await recordFailure({
       id: order.id,
@@ -564,9 +569,7 @@ async function handleIssue(id, res, user) {
     const client = clientFor(order.email, order.mode, order.ca);
     await client.assertOwnProofs(order.challenges, user.id);
     await client.ensureAccount();
-    for (const challenge of order.challenges) {
-      await client.validateChallenge(challenge.url);
-    }
+    await client.validateAll(order.challenges);
     await client.waitReady(order.orderUrl);
     return client.issueCertificate(order.orderUrl, order.domains);
   });

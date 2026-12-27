@@ -18,6 +18,13 @@ export function daysUntil(value) {
   return Number.isNaN(time) ? null : Math.ceil((time - Date.now()) / 86_400_000);
 }
 
+export const MAX_NAMES = 100;
+
+export function shortList(domains, shown = 3) {
+  const more = domains.length - shown;
+  return more > 0 ? `${domains.slice(0, shown).join(", ")} and ${more} more` : domains.join(", ");
+}
+
 export const PROVIDER_NAMES = { letsencrypt: "Let’s Encrypt", google: "Google Trust Services" };
 
 export const EXPIRY_WARNING_DAYS = 14;

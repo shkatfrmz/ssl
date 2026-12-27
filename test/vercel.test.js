@@ -21,7 +21,7 @@ function run([cmd, key, ...args]) {
     case "DEL": return Number(strings.delete(key));
     case "SADD": args.forEach((a) => set.add(a)); return 1;
     case "SREM": args.forEach((a) => set.delete(a)); return 1;
-    case "INCR": strings.set(key, (strings.get(key) || 0) + 1); return strings.get(key);
+    case "INCRBY": strings.set(key, (strings.get(key) || 0) + args[0]); return strings.get(key);
     case "EXPIRE": return 1;
     case "SMEMBERS": return [...set];
     default: throw new Error(cmd);

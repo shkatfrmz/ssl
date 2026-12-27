@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { PROVIDER_NAMES } from "../util.js";
+import { PROVIDER_NAMES, download, shortList } from "../util.js";
 
 function CopyField({ label, value }) {
   const [copied, setCopied] = useState(false);
@@ -32,16 +32,42 @@ function CopyField({ label, value }) {
   );
 }
 
+function Challenge({ many, name, children }) {
+  if (!many) {
+    return (
+      <section className="challenge">
+        <h3>{name}</h3>
+        {children}
+      </section>
+    );
+  }
+  return (
+    <details className="challenge-row">
+      <summary>{name}</summary>
+      <div className="challenge">{children}</div>
+    </details>
+  );
+}
+
 export default function ChallengeStep({ order, busy, checkNote, onCheck, onIssue, onReset }) {
   const dns = order.verificationType === "dns";
+  const many = order.challenges.length > 4;
+
+  function downloadList() {
+    const rows = order.challenges.map((c) =>
+      dns ? [c.recordName, "TXT", c.recordValue] : [c.domain, `/.well-known/acme-challenge/${c.token}`, c.keyAuthorization]
+    );
+    const head = dns ? ["Name", "Type", "Value"] : ["Website", "File", "Contents"];
+    download(dns ? "dns-records.csv" : "files.csv", [head, ...rows].map((row) => row.join(",")).join("\r\n"));
+  }
 
   return (
     <div className="stack">
       <div className="stack tight">
-        <h2 className="small">Prove {order.domains.join(", ")} is yours</h2>
+        <h2 className="small">Prove {shortList(order.domains)} {order.domains.length > 3 ? "are" : "is"} yours</h2>
         <p className="muted">
           {dns
-            ? "Add the TXT record below at your domain provider, wait a few minutes, then check it."
+            ? `Add the TXT ${order.challenges.length > 1 ? "records" : "record"} below at your domain provider, wait a few minutes, then check.`
             : `Add the file below to your site so ${PROVIDER_NAMES[order.ca]} can open it over plain http.`}
         </p>
       </div>
@@ -60,9 +86,18 @@ export default function ChallengeStep({ order, busy, checkNote, onCheck, onIssue
         <p className="banner warn">Cloudflare couldn’t add the records: {order.autoPublishError}. Add them yourself below.</p>
       )}
 
+      {many && (
+        <div className="banner note stack tight">
+          <p>
+            There are <strong>{order.challenges.length} {dns ? "records" : "files"}</strong> to add, one for each name.
+            Download them as a spreadsheet, or open a name below.
+          </p>
+          <button className="btn quiet" type="button" onClick={downloadList}>Download all</button>
+        </div>
+      )}
+
       {order.challenges.map((challenge) => (
-        <section className="challenge" key={`${challenge.domain}-${challenge.token}`}>
-          <h3>{challenge.domain}</h3>
+        <Challenge many={many} name={challenge.domain} key={`${challenge.domain}-${challenge.token}`}>
           {dns ? (
             <>
               <CopyField label="Record type" value="TXT" />
@@ -82,7 +117,7 @@ export default function ChallengeStep({ order, busy, checkNote, onCheck, onIssue
               </p>
             </>
           )}
-        </section>
+        </Challenge>
       ))}
 
       {checkNote && <p className="banner ok" role="status">{checkNote}</p>}

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { checkOrder, createOrder, issueOrder } from "../api.js";
-import { PROVIDER_NAMES, certificateLife } from "../util.js";
+import { MAX_NAMES, PROVIDER_NAMES, certificateLife } from "../util.js";
 import ChallengeStep from "../components/ChallengeStep.jsx";
 import ResultStep from "../components/ResultStep.jsx";
 
@@ -32,6 +32,7 @@ export default function Generator({ user, google }) {
   const [order, setOrder] = useState(null);
   const [checkNote, setCheckNote] = useState("");
 
+  const count = form.domains.split(/[,\s]+/).filter(Boolean).length;
   const wildcard = useMemo(() => form.domains.includes("*"), [form.domains]);
   const verificationType = wildcard ? "dns" : form.verificationType;
   const ca = google ? form.ca : "letsencrypt";
@@ -79,8 +80,9 @@ export default function Generator({ user, google }) {
     } catch (err) {
       const failures = err.data?.failures;
       if (failures?.length) {
+        const rest = failures.length > 5 ? `\n…and ${failures.length - 5} more.` : "";
         setError(
-          `${err.message}\n\n${failures.map((f) => `${f.domain}: ${(f.errors || []).join(" ")}`).join("\n")}`
+          `${err.message}\n\n${failures.slice(0, 5).map((f) => `${f.domain}: ${(f.errors || []).join(" ")}`).join("\n")}${rest}`
         );
       } else {
         setError(err.message);
@@ -137,9 +139,10 @@ export default function Generator({ user, google }) {
             <form onSubmit={onSubmit}>
               <div className="field">
                 <label htmlFor="domainName">Website addresses</label>
-                <input
+                <textarea
                   id="domainName"
-                  type="text"
+                  className="names-box"
+                  rows={2}
                   autoCapitalize="none"
                   spellCheck="false"
                   placeholder="yourdomain.com, www.yourdomain.com"
@@ -152,7 +155,14 @@ export default function Generator({ user, google }) {
                   }}
                   required
                 />
-                <p className="hint">Separate with commas. Most sites need both the plain and www address.</p>
+                <p className="hint">
+                  Up to {MAX_NAMES}, separated by commas or new lines. Most sites need both the plain and www address.
+                </p>
+                {count > 1 && (
+                  <p className={count > MAX_NAMES ? "hint over" : "hint"} role="status">
+                    {count} of {MAX_NAMES} names
+                  </p>
+                )}
               </div>
               {ca !== "google" && <div className="field">
                 <label htmlFor="emailAddress">Contact email</label>

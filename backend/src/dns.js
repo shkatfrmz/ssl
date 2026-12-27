@@ -1,3 +1,4 @@
+import { pool } from "./pool.js";
 function apexOf(name) {
   const host = String(name || "")
     .replace(/^\*\./, "")
@@ -73,8 +74,8 @@ export async function publishChallenges(dns, challenges) {
   }
   const published = [];
   try {
-    for (const challenge of challenges) {
-      if (challenge.type !== "dns-01") continue;
+    const records = challenges.filter((challenge) => challenge.type === "dns-01");
+    await pool(records, 5, async (challenge) => {
       const rec = await upsertTxt({
         token: dns.token,
         zone: dns.zone,
@@ -82,7 +83,7 @@ export async function publishChallenges(dns, challenges) {
         content: challenge.recordValue,
       });
       published.push(rec);
-    }
+    });
   } catch (err) {
     await cleanupChallenges(dns, published);
     throw err;
@@ -92,9 +93,7 @@ export async function publishChallenges(dns, challenges) {
 
 export async function cleanupChallenges(dns, published = []) {
   if (!dns?.token) return;
-  for (const rec of published) {
-    await deleteTxt({ token: dns.token, zoneId: rec.zoneId, recordId: rec.id });
-  }
+  await pool(published, 5, (rec) => deleteTxt({ token: dns.token, zoneId: rec.zoneId, recordId: rec.id }));
 }
 
 export async function verifyCloudflare(dns = {}) {
