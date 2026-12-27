@@ -244,3 +244,58 @@ test("API keys work on the API only, and private keys can stay with the caller",
   assert.equal((await call("DELETE", `/api/keys/${id}`, token)).data.keys.length, 0);
   assert.equal((await call("GET", "/api/v1/certificates", key)).status, 401);
 });
+
+test("new members confirm their email once the site can send it", async () => {
+  const { createServer: tcp } = await import("node:net");
+  const mails = [];
+  const smtp = tcp((socket) => {
+    let data = null;
+    socket.write("220 t\r\n");
+    socket.on("data", (chunk) => {
+      const text = chunk.toString();
+      if (data !== null) {
+        data += text;
+        if (data.endsWith("\r\n.\r\n")) { mails.push(data); data = null; socket.write("250 ok\r\n"); }
+      } else if (text.startsWith("DATA")) { data = ""; socket.write("354 go\r\n"); }
+      else socket.write("250 ok\r\n");
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise((r) => smtp.listen(0, "127.0.0.1", r));
+  const env = { SMTP_HOST: "127.0.0.1", SMTP_PORT: String(smtp.address().port), SMTP_FROM: "site@b.co", SMTP_STARTTLS: "0" };
+  const tokenIn = (mail) => {
+    const parts = mail.split("Content-Transfer-Encoding: base64\r\n\r\n");
+    return Buffer.from(parts[1].split("--")[0], "base64").toString().match(/#confirm\?token=([0-9a-f]{64})/)[1];
+  };
+  const before = await join2("before@real.co");
+  Object.assign(process.env, env);
+  try {
+    const { data } = await call("POST", "/api/auth/signup", null, { email: "new@real.co", password: "password1" });
+    assert.equal(data.user.confirmed, false);
+    assert.equal(mails.length, 1);
+    assert.equal((await order(data.token, "new.com")).status, 403);
+    assert.equal((await call("POST", "/api/keys", data.token, { name: "x" })).status, 403);
+    assert.equal((await call("GET", "/api/auth/me", before)).data.user.confirmed, true);
+
+    assert.equal((await call("POST", "/api/auth/confirm/resend", data.token)).status, 200);
+    assert.equal(mails.length, 2);
+    assert.equal((await call("POST", "/api/auth/confirm", null, { token: "0".repeat(64) })).status, 400);
+    assert.equal((await call("POST", "/api/auth/confirm", null, {})).status, 400);
+    const token = tokenIn(mails[0]);
+    assert.deepEqual((await call("POST", "/api/auth/confirm", null, { token })).data, { ok: true, email: "new@real.co" });
+    assert.equal((await call("POST", "/api/auth/confirm", null, { token })).status, 200);
+    assert.equal((await order(data.token, "new.com")).status, 201);
+
+    // An administrator can do it for someone whose mail never arrives.
+    const stuck = (await call("POST", "/api/auth/signup", null, { email: "stuck@real.co", password: "password1" })).data;
+    const admin = (await call("POST", "/api/auth/login", null, { email: "admin@real.co", password: "password1" })).data.token;
+    const listed = (await call("GET", "/api/admin/users", admin)).data.users;
+    assert.deepEqual(listed.filter((u) => !u.confirmed).map((u) => u.email), ["stuck@real.co"]);
+    assert.equal((await call("POST", "/api/admin/confirm", stuck.token, { userId: stuck.user.id })).status, 403);
+    assert.equal((await call("POST", "/api/admin/confirm", admin, { userId: stuck.user.id })).status, 200);
+    assert.equal((await call("GET", "/api/auth/me", stuck.token)).data.user.confirmed, true);
+  } finally {
+    for (const name of Object.keys(env)) delete process.env[name];
+    smtp.close();
+  }
+});

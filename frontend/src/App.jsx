@@ -9,6 +9,8 @@ import PasswordPanel from "./components/PasswordPanel.jsx";
 import Vault from "./pages/Vault.jsx";
 import Settings from "./pages/Settings.jsx";
 import Reset from "./pages/Reset.jsx";
+import ConfirmBanner from "./components/ConfirmBanner.jsx";
+import Confirm from "./pages/Confirm.jsx";
 import Automate from "./pages/Automate.jsx";
 import Admin from "./pages/Admin.jsx";
 import { siteInfo } from "./api.js";
@@ -20,7 +22,7 @@ const PRIVATE = ["new", "vault", "settings", "password", "accounts", "dashboard"
 
 function readHash() {
   const [path, query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
-  if (path === "reset") return { page: "reset", token: new URLSearchParams(query).get("token") || "" };
+  if (path === "reset" || path === "confirm") return { page: path, token: new URLSearchParams(query).get("token") || "" };
   return { page: PAGES.includes(path) ? path : "", token: "" };
 }
 
@@ -79,7 +81,7 @@ function Shell() {
   if (user && !admin && (page === "accounts" || page === "dashboard")) page = "new";
   if (user && !admin && page === "settings") page = "password";
   if (admin && page === "password") page = "settings";
-  if (page === "reset" && !route.token) page = "signin";
+  if ((page === "reset" || page === "confirm") && !route.token) page = "signin";
 
   useEffect(() => {
     if (page === "questions") document.getElementById("questions")?.scrollIntoView();
@@ -157,9 +159,11 @@ function Shell() {
       </header>
 
       <main>
+        {ready && user && !user.confirmed && page !== "confirm" && <ConfirmBanner email={user.email} />}
         {page === "home" && <Home google={google} signedIn={Boolean(user)} />}
         {(page === "how" || page === "questions") && <Guide google={google} />}
         {page === "automate" && (ready ? <Automate user={user} google={google} /> : null)}
+        {page === "confirm" && <Confirm token={route.token} />}
         {page === "reset" && (
           <Reset
             token={route.token}
@@ -168,7 +172,7 @@ function Shell() {
             }}
           />
         )}
-        {!ready && page !== "home" && page !== "how" && page !== "questions" && page !== "reset" && (
+        {!ready && page !== "home" && page !== "how" && page !== "questions" && page !== "reset" && page !== "confirm" && (
           <div className="container page">
             <p className="lede" role="status">Loading…</p>
           </div>

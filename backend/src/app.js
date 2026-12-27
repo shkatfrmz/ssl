@@ -29,7 +29,16 @@ import {
 } from "./users.js";
 import { saveCert, getCert, listCerts, listLedger, removeCert, publicCert, certFromOrder } from "./certs.js";
 import { sendMail, smtpReady } from "./mailer.js";
-import { adminResetEmail, resetEmail, testEmail } from "./emails.js";
+import { adminResetEmail, confirmEmail, resetEmail, testEmail } from "./emails.js";
+import {
+  assertConfirmed,
+  createConfirmToken,
+  isConfirmed,
+  listConfirmed,
+  pruneConfirmTokens,
+  readConfirmToken,
+  setConfirmed,
+} from "./confirm.js";
 import { createResetToken, consumeResetToken, pruneResets } from "./resets.js";
 import { notifyIssued } from "./notify.js";
 import { clientIp, limit } from "./limits.js";
@@ -125,7 +134,11 @@ function readStream(req) {
 // What the signed-in person's own pages need to know.
 async function userView(user) {
   const account = accountFor(user);
-  return { ...publicUser(account), emailReady: smtpReady(account.smtp || {}) || Boolean(await siteMailer()) };
+  return {
+    ...publicUser(account),
+    emailReady: smtpReady(account.smtp || {}) || Boolean(await siteMailer()),
+    confirmed: await isConfirmed(account),
+  };
 }
 
 async function requireUser(req) {
@@ -275,10 +288,53 @@ async function handleSignup(req, res) {
   const body = await readBody(req);
   assertEmail(body.email, { strictContact: false });
   await limit("signupIp", clientIp(req));
-  const user = await createUser({ email: body.email, password: body.password, name: body.name });
+  // Without a mailbox nobody could ever confirm, so then it isn't asked for.
+  const smtp = await siteMailer();
+  const user = await createUser({
+    email: body.email,
+    password: body.password,
+    name: body.name,
+    needsConfirm: Boolean(smtp),
+  });
+  if (user.needsConfirm) {
+    // The account exists by now, and the page offers to send the link again.
+    await sendConfirmMail(req, user, smtp).catch((err) => console.error("confirm mail failed", err.message));
+  }
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
   return json(res, 201, { user: await userView(user), token: session.token });
+}
+
+async function sendConfirmMail(req, user, smtp) {
+  const token = await createConfirmToken(user.id);
+  await sendMail(smtp, { to: user.email, ...confirmEmail({ origin: requestOrigin(req), token }) });
+}
+
+async function handleConfirm(req, res) {
+  const body = await readBody(req);
+  await limit("confirmIp", clientIp(req));
+  const user = await getUser((await readConfirmToken(body.token)) || "none");
+  if (!user) {
+    throw Object.assign(new Error("This link is invalid or expired. Sign in and send yourself a new one."), { status: 400 });
+  }
+  await setConfirmed(user.id);
+  return json(res, 200, { ok: true, email: user.email });
+}
+
+async function handleResendConfirm(req, res, user) {
+  if (await isConfirmed(user)) return json(res, 200, { ok: true, confirmed: true });
+  await limit("confirmUser", user.id);
+  const smtp = await siteMailer();
+  if (!smtp) {
+    throw Object.assign(new Error("This site can't send email right now. Ask the administrator to confirm you."), { status: 503 });
+  }
+  try {
+    await sendConfirmMail(req, user, smtp);
+  } catch (err) {
+    console.error("confirm mail failed", err.message);
+    throw Object.assign(new Error("The email couldn't be sent. Try again later, or ask the administrator to confirm you."), { status: 502 });
+  }
+  return json(res, 200, { ok: true });
 }
 
 async function handleLogin(req, res) {
@@ -351,6 +407,8 @@ async function handleReset(req, res) {
   }
   await assertNotSuspended(user.id);
   await setPassword(user, body.password);
+  // The link was sent to this address, so using it proves the same thing.
+  await setConfirmed(user.id);
   await destroySessionsForUser(user.id);
   const session = await createSession(user.id);
   setSessionCookie(res, session.token);
@@ -374,8 +432,22 @@ async function requireAdmin(user) {
 
 async function handleAdminUsers(res, user) {
   await requireAdmin(user);
-  const [users, suspended] = await Promise.all([listUsers(), listSuspended()]);
-  return json(res, 200, { users: users.map((u) => ({ ...publicAccount(u), suspendedAt: suspended.get(u.id) || null })) });
+  const [users, suspended, confirmed] = await Promise.all([listUsers(), listSuspended(), listConfirmed()]);
+  return json(res, 200, {
+    users: users.map((u) => ({
+      ...publicAccount(u),
+      suspendedAt: suspended.get(u.id) || null,
+      confirmed: isAdmin(u) || !u.needsConfirm || confirmed.has(u.id),
+    })),
+  });
+}
+
+async function handleAdminConfirm(req, res, admin) {
+  await requireAdmin(admin);
+  const target = await getUser((await readBody(req)).userId || "none");
+  if (!target) throw Object.assign(new Error("Account not found."), { status: 404 });
+  await setConfirmed(target.id);
+  return json(res, 200, { ok: true });
 }
 
 async function handleAdminCerts(res, user) {
@@ -456,6 +528,7 @@ async function handleCreate(req, res, user) {
 }
 
 async function openOrder(user, body, { source = "web", csr = null } = {}) {
+  await assertConfirmed(user);
   await limit("orderUser", user.id);
   const domains = parseDomains(body.domains || body.domainName || "");
   assertDomains(domains);
@@ -680,6 +753,7 @@ function cronAuthorized(req) {
 export async function housekeeping() {
   await pruneOrders();
   await pruneResets();
+  await pruneConfirmTokens();
   await pruneFailures();
   await pruneProofs();
   await ensureAdmin();
@@ -722,6 +796,7 @@ export async function handler(req, res) {
     if (req.method === "GET" && pathname === "/api/auth/me") return await handleMe(req, res);
     if (req.method === "POST" && pathname === "/api/auth/forgot") return await handleForgot(req, res);
     if (req.method === "POST" && pathname === "/api/auth/reset") return await handleReset(req, res);
+    if (req.method === "POST" && pathname === "/api/auth/confirm") return await handleConfirm(req, res);
 
     if (pathname.startsWith("/api/v1/")) {
       return await handleV1(req, res, pathname, { json, readBody, openOrder, checkOrder, issueOrder, ownedOrder });
@@ -733,6 +808,7 @@ export async function handler(req, res) {
       return json(res, 200, { keys: await listApiKeys(user.id) });
     }
     if (req.method === "POST" && pathname === "/api/keys") {
+      await assertConfirmed(user);
       const key = await createApiKey(user.id, (await readBody(req)).name);
       return json(res, 201, { key, keys: await listApiKeys(user.id) });
     }
@@ -750,6 +826,12 @@ export async function handler(req, res) {
     }
     if (req.method === "GET" && pathname === "/api/admin/certs") {
       return await handleAdminCerts(res, user);
+    }
+    if (req.method === "POST" && pathname === "/api/auth/confirm/resend") {
+      return await handleResendConfirm(req, res, user);
+    }
+    if (req.method === "POST" && pathname === "/api/admin/confirm") {
+      return await handleAdminConfirm(req, res, user);
     }
     if (req.method === "POST" && pathname === "/api/admin/suspend") {
       return await handleSuspend(req, res, user);

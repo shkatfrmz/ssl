@@ -11,6 +11,8 @@ const RULES = {
   forgotIp: [10, HOUR],
   forgotEmail: [3, HOUR],
   resetIp: [10, HOUR],
+  confirmIp: [30, HOUR],
+  confirmUser: [5, HOUR],
   orderUser: [20, HOUR],
   mailUser: [10, HOUR],
   apiUser: [300, HOUR],

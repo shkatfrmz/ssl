@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { adminReset, listUsers, suspendAccount } from "../api.js";
+import { adminReset, confirmAccount, listUsers, suspendAccount } from "../api.js";
 import BlockedSites from "../components/BlockedSites.jsx";
 
 export default function Admin() {
@@ -25,6 +25,21 @@ export default function Admin() {
     try {
       await adminReset({ userId: user.id });
       setNote(`Reset email sent to ${user.email}.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function confirmFor(user) {
+    setError("");
+    setNote("");
+    setBusyId(user.id);
+    try {
+      await confirmAccount(user.id);
+      await refresh();
+      setNote(`${user.email} is confirmed and can request certificates.`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -88,6 +103,7 @@ export default function Admin() {
                 {account.name || "No name"} · {account.role === "admin" ? "Administrator" : "Member"}
               </p>
               {account.suspendedAt && <span className="tag bad">Suspended</span>}
+              {!account.confirmed && <span className="tag soon">Email not confirmed</span>}
             </div>
             <form
               onSubmit={(event) => {
@@ -108,6 +124,11 @@ export default function Admin() {
               <button className="btn quiet" type="button" disabled={busyId === account.id} onClick={() => sendLink(account)}>
                 Email reset link
               </button>
+              {!account.confirmed && (
+                <button className="btn quiet" type="button" disabled={busyId === account.id} onClick={() => confirmFor(account)}>
+                  Confirm email
+                </button>
+              )}
               {account.role !== "admin" && (
                 <button
                   className={account.suspendedAt ? "btn quiet" : "btn danger"}

@@ -172,6 +172,16 @@ export function expiryEmail(cert, days) {
   });
 }
 
+export function confirmEmail({ origin, token }) {
+  return compose({
+    subject: "Confirm your email for SSLgenro",
+    title: "Confirm your email",
+    intro: "Thanks for creating an SSLgenro account. Confirm this address to start requesting certificates. The link works for 24 hours.",
+    button: { label: "Confirm email", url: `${origin.replace(/\/$/, "")}/#confirm?token=${token}` },
+    note: "If you didn’t create this account, don’t use the link. The account can’t request certificates without it.",
+  });
+}
+
 export function resetEmail({ origin, token }) {
   return compose({
     subject: "Reset your SSLgenro password",

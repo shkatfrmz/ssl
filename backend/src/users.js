@@ -61,7 +61,7 @@ export async function getUserByEmail(email) {
   return idx ? getUser(idx.id) : null;
 }
 
-export async function createUser({ email, password, name }) {
+export async function createUser({ email, password, name, needsConfirm = false }) {
   const normalized = String(email).trim().toLowerCase();
   const existing = await getUserByEmail(normalized);
   if (existing) {
@@ -81,6 +81,7 @@ export async function createUser({ email, password, name }) {
     passwordHash: await hashPassword(password),
     createdAt: Date.now(),
     role,
+    needsConfirm: needsConfirm && role !== "admin",
     smtp: {},
     dns: { provider: "none" },
     notify: defaultNotify(),

@@ -112,6 +112,18 @@ export function setGoogleEnabled(enabled) {
   return request("/api/settings/google", { method: "PATCH", body: JSON.stringify({ enabled }) });
 }
 
+export function confirmEmail(token) {
+  return request("/api/auth/confirm", { method: "POST", body: JSON.stringify({ token }) });
+}
+
+export function resendConfirm() {
+  return request("/api/auth/confirm/resend", { method: "POST", body: "{}" });
+}
+
+export function confirmAccount(userId) {
+  return request("/api/admin/confirm", { method: "POST", body: JSON.stringify({ userId }) });
+}
+
 export function listApiKeys() {
   return request("/api/keys");
 }

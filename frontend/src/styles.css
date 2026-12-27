@@ -325,3 +325,4 @@ select { font: inherit; color: inherit; cursor: pointer; }
 @media (max-width: 640px) {
   .choices.three, .reference > div { grid-template-columns: minmax(0, 1fr); }
 }
+.confirm-strip { padding-top: 20px; }
