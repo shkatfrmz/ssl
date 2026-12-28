@@ -1,3 +1,4 @@
+import ScriptDemo from "../components/ScriptDemo.jsx";
 import Shield from "../components/Shield.jsx";
 import { certificateLife } from "../util.js";
 
@@ -10,13 +11,19 @@ const STEPS = [
 const AUDIENCES = [
   ["Business owners", "Clear the browser warning yourself, with plain instructions at each step."],
   ["Freelancers and agencies", "Keep every client’s certificates in one vault and see what expires next."],
-  ["IT teams", "Issue wildcards over DNS, and keep every certificate and key in one place."],
+  ["IT teams", "Let servers renew their own certificates, or request them from your tools with the API."],
 ];
 
 const KINDS = [
   ["check", "Single name", "yourdomain.com", "One address, one certificate."],
   ["list", "Several names", "yourdomain.com, www, blog", "Up to 100 names on the same certificate."],
   ["star", "Wildcard", "*.yourdomain.com", "Every subdomain at that level, proved over DNS."],
+];
+
+const AUTOMATION = [
+  ["Linux and Windows", "Ready-made scripts that run daily with cron or Task Scheduler."],
+  ["Your key stays with you", "The scripts make the private key on your server, and it never leaves."],
+  ["An API for your own tools", "Request certificates from a batch job or any program you write."],
 ];
 
 export default function Home({ signedIn, google }) {
@@ -33,8 +40,8 @@ export default function Home({ signedIn, google }) {
               certificate safe in your vault.
             </p>
             <p>
-              <strong>Each certificate is valid for {life.days} ({life.about}).</strong> Request a new one here before it
-              runs out.
+              <strong>Each certificate is valid for {life.days} ({life.about}).</strong> Request a new one here,
+              or <a href="#automate">let your server renew it automatically</a>.
             </p>
             <div className="actions">
               <a className="btn primary" href={start}>Get a certificate</a>
@@ -88,6 +95,30 @@ export default function Home({ signedIn, google }) {
               </li>
             ))}
           </ol>
+        </div>
+      </section>
+
+      <section className="band dark">
+        <div className="container split">
+          <div className="stack">
+            <h2>Set it up once, and it renews itself</h2>
+            <p className="lede">
+              If you can run a script on your server, it can request the certificate, install it and renew it before it
+              runs out.
+            </p>
+            <div className="ruled">
+              {AUTOMATION.map(([title, text]) => (
+                <div key={title}>
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                </div>
+              ))}
+            </div>
+            <div className="actions">
+              <a className="btn gold" href="#automate">Set up automatic renewal</a>
+            </div>
+          </div>
+          <ScriptDemo />
         </div>
       </section>
 

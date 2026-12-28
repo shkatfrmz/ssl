@@ -346,3 +346,9 @@ select { font: inherit; color: inherit; cursor: pointer; }
   .cert-table tbody th { width: 22%; }
 }
 .dash-message { scroll-margin: 90px; }
+.btn.gold { background: var(--gold); border-color: var(--gold); color: var(--ink); }
+.btn.gold:hover { background: #f6c668; color: var(--ink); }
+.script-demo { margin: 0; padding: 26px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; background: #04231d; color: #e7f2ed; min-width: 0; }
+.script-demo figcaption { color: var(--gold); font-weight: 600; font-size: 15px; }
+.script-demo pre { margin: 8px 0 24px; font: 15px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.script-demo pre:last-child { margin-bottom: 0; }

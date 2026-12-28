@@ -23,6 +23,9 @@ export default function ResultStep({ order, onReset }) {
   const cert = order.certificate;
   const slug = (order.domains[0] || "certificate").replace(/^\*\./, "").replace(/[^a-z0-9.-]/gi, "-");
 
+  // The scripts can't do wildcards, so they aren't offered for one.
+  const canAutomate = !order.demo && !order.domains.some((domain) => domain.startsWith("*."));
+
   return (
     <div className="stack">
       <div className="result-head">
@@ -47,6 +50,12 @@ export default function ResultStep({ order, onReset }) {
         <File title="Certificate only" hint="For hosting panels with separate boxes" value={cert.certificate} filename={`${slug}.crt`} />
         <File title="CA bundle" hint="The other half, for the same panels" value={cert.intermediate || cert.chain} filename={`${slug}.ca-bundle`} />
       </div>
+
+      {canAutomate && (
+        <p className="banner ok">
+          Next time, your server can do this for you. <a href="#automate">Set up automatic renewal</a>
+        </p>
+      )}
 
       <div className="actions">
         <button className="btn outline" type="button" onClick={onReset}>New certificate</button>

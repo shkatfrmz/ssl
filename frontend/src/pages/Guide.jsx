@@ -1,3 +1,4 @@
+import ScriptDemo from "../components/ScriptDemo.jsx";
 import Shield from "../components/Shield.jsx";
 import { certificateLife } from "../util.js";
 
@@ -11,10 +12,11 @@ const GOOGLE_QUESTION = [
 const QUESTIONS = [
   ["Is it a real Let’s Encrypt certificate?", "Yes. SSLgenro uses their live service. Only example.com gives a sample, so you can try every step without a domain."],
   ["How long does a certificate last?", `${life.days} (${life.about}). Let’s Encrypt sets this for every certificate it signs, so it can’t be made longer. Request a new one here before it runs out and install it the same way.`],
+  ["Can it renew by itself?", <>Yes, if you can run a small script on your server. <a href="#automate">Set it up here</a>. Otherwise your vault warns you two weeks ahead, so you can request a new one.</>],
+  ["Can my own program request certificates?", <>Yes. Create an API key on the <a href="#automate">Automate page</a>, then call the API from a cron job, a batch job or your own software.</>],
   ["Does Let’s Encrypt connect to SSLgenro?", "No. They check your domain directly, so the file or DNS record has to be on hosting you control."],
   ["Can I get a wildcard?", "Yes. Enter *.yourdomain.com, usually with yourdomain.com as well. Wildcards always need a DNS record."],
   ["Where is my private key kept?", "In your vault, so you can download it again. Treat it as a secret, and delete the certificate if you no longer need it."],
-  ["Can it renew by itself?", "Yes, if you can run a small script on your server. Open Automate to set it up. Otherwise your vault warns you two weeks ahead, so you can request a new one."],
   ["Why did my file check fail?", "Often a redirect that drops the path, a CDN page in the way, or the plain and www addresses pointing to different servers."],
   ["What if I forget my password?", "Choose Forgot password when you sign in. If email isn’t set up on this site, ask the administrator to set a new one."],
 ];
@@ -64,6 +66,20 @@ export default function Guide({ google }) {
                 <p>It’s valid for {life.days} ({life.about}). Before then, request a new one and install it the same way.</p>
               </div>
               <img className="rounded" src="/images/glass-shield.webp" width="1024" height="1024" loading="lazy" alt="" />
+            </li>
+            <li className="split flip">
+              <div className="stack tight">
+                <h2>4. Or let your server do it all</h2>
+                <p>
+                  A small script for Linux or Windows does these steps for you. It checks once a day, renews 20 days
+                  before the certificate runs out, and installs the new one.
+                </p>
+                <p>Your website has to open over plain http, and wildcards still need to be requested here.</p>
+                <div className="actions">
+                  <a className="btn primary" href="#automate">Set up automatic renewal</a>
+                </div>
+              </div>
+              <ScriptDemo />
             </li>
           </ol>
         </div>
